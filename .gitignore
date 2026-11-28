@@ -1,0 +1,17 @@
+node_modules/
+dist/
+.vercel/
+
+# Local environment files and secrets
+.env
+.env.*
+!.env.example
+
+# Local report database and uploaded evidence
+server/data/db.json
+server/data/db.json.*
+server/data/uploads/
+
+# Local build and log output
+*.tsbuildinfo
+*.log

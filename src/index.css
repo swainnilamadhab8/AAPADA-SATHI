@@ -1,0 +1,82 @@
+@import "tailwindcss";
+
+@theme {
+  --color-navy-900: #101F3C;
+  --color-navy-800: #182D54;
+  --color-royal-600: #2459B8;
+  --color-royal-700: #1D4899;
+  --color-royal-50: #EEF4FC;
+  --color-teal-600: #13A89E;
+  --color-teal-700: #0E857D;
+  --color-teal-50: #EDF9F8;
+
+  --font-sans: "Inter", "Noto Sans Odia", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-odia: "Noto Sans Odia", "Inter", system-ui, sans-serif;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    background-color: #F3F6FA;
+    color: #0F172A;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  html[lang="or"] {
+    font-family: var(--font-odia);
+    line-height: 1.65;
+  }
+
+  html.large-text,
+  html.text-large {
+    font-size: 18px;
+  }
+
+  html.text-xlarge {
+    font-size: 20px;
+  }
+
+  html.high-contrast body {
+    background-color: #FFFFFF;
+    color: #000000;
+  }
+
+  html.high-contrast .shadow-card {
+    border-color: #101F3C !important;
+    border-width: 2px !important;
+  }
+
+  html.reduced-motion *,
+  html.reduced-motion *::before,
+  html.reduced-motion *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  button,
+  a,
+  input,
+  select,
+  textarea {
+    font-family: inherit;
+  }
+
+  :focus-visible {
+    outline: 3px solid #2459B8;
+    outline-offset: 2px;
+  }
+}
+
+.shadow-card {
+  box-shadow: 0 4px 14px rgba(16, 31, 60, 0.06);
+}
+
+.shadow-nav {
+  box-shadow: 0 -4px 16px rgba(16, 31, 60, 0.08);
+}
+
+.safe-bottom {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}

@@ -1,0 +1,112 @@
+/* Staff Operations Portal — Scoped styles prefixed with .staff- */
+
+.staff-shell {
+  min-height: 100dvh;
+  background-color: #f1f5f9;
+  color: #0f172a;
+  display: flex;
+}
+
+.staff-sidebar {
+  background-color: #0b162c;
+  color: #e2e8f0;
+  border-right: 1px solid #1e293b;
+}
+
+.staff-sidebar-link {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.625rem 0.875rem;
+  border-radius: 0.625rem;
+  font-size: 0.875rem;
+  font-weight: 500;
+  color: #cbd5e1;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.staff-sidebar-link:hover {
+  background-color: #162442;
+  color: #ffffff;
+}
+
+.staff-sidebar-link-active {
+  background-color: #1d4ed8;
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.staff-header {
+  background-color: #ffffff;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.staff-card {
+  background-color: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 0.75rem;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+
+.staff-demo-banner {
+  background-color: #eff6ff;
+  border: 1px solid #bfdbfe;
+  color: #1e3a8a;
+  border-radius: 0.625rem;
+}
+
+.staff-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  padding: 0.1875rem 0.625rem;
+  border-radius: 9999px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.25;
+  border: 1px solid transparent;
+}
+
+.staff-badge-urgent {
+  background-color: #fef2f2;
+  color: #b91c1c;
+  border-color: #fecaca;
+}
+
+.staff-badge-priority {
+  background-color: #fff7ed;
+  color: #c2410c;
+  border-color: #fed7aa;
+}
+
+.staff-badge-pending {
+  background-color: #eff6ff;
+  color: #1d4ed8;
+  border-color: #bfdbfe;
+}
+
+.staff-badge-verified,
+.staff-badge-resolved {
+  background-color: #ecfdf5;
+  color: #047857;
+  border-color: #a7f3d0;
+}
+
+.staff-badge-neutral {
+  background-color: #f8fafc;
+  color: #475569;
+  border-color: #e2e8f0;
+}
+
+.staff-shell :focus-visible {
+  outline: 3px solid #1d4ed8;
+  outline-offset: 2px;
+}
+
+@media (max-width: 767px) {
+  .staff-shell button,
+  .staff-shell select,
+  .staff-shell input {
+    min-height: 40px;
+  }
+}

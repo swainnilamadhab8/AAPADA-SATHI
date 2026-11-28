@@ -1,0 +1,2070 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import './env.mjs';
+import { assessAiImageAuthenticity } from './aiAuthenticityDetector.mjs';
+import { generateAiSahayataReply, resolveDepartment, verifyPhotoWithAi } from './aiEngine.mjs';
+import { PROTOTYPE_ODISHA_LOCATIONS } from './locationsData.mjs';
+import { parseMultipart } from './multipart.mjs';
+import { hashPassword, loadDb, saveDb, verifyPassword } from './store.mjs';
+
+const mockAadhaarOtpStore = new Map();
+const registerOtpStore = new Map();
+const loginOtpStore = new Map();
+const forgotOtpStore = new Map();
+const rateLimitStore = new Map();
+const revokedSessionTokens = new Set();
+
+function checkRateLimit(key, maxCount, windowMs) {
+  const now = Date.now();
+  const list = (rateLimitStore.get(key) || []).filter((ts) => now - ts < windowMs);
+  if (list.length >= maxCount) return false;
+  list.push(now);
+  rateLimitStore.set(key, list);
+  return true;
+}
+
+const PORT = Number(process.env.PORT || 4000);
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const EMERGENCY_UPLOADS_DIR = path.join(__dirname, 'data', 'uploads', 'emergency');
+const DAMAGE_UPLOADS_DIR = path.join(__dirname, 'data', 'uploads', 'damage');
+const MISSING_UPLOADS_DIR = path.join(__dirname, 'data', 'uploads', 'missing-persons');
+
+function detectSafeImageExt(buffer) {
+  if (!buffer || buffer.length < 12) return null;
+  if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) return 'jpg';
+  if (buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4e && buffer[3] === 0x47) return 'png';
+  if (buffer.slice(0, 4).toString('ascii') === 'RIFF' && buffer.slice(8, 12).toString('ascii') === 'WEBP') {
+    return 'webp';
+  }
+  return null;
+}
+const SESSION_COOKIE = 'odc_session';
+const STAFF_SESSION_COOKIE = 'odc_staff_session';
+const SESSION_SECRET = process.env.SESSION_SECRET || 'odc-local-dev-secret-2026';
+
+const STAFF_ACCOUNTS = [
+  {
+    id: 'staff-admin-01',
+    staffId: 'ADMIN001',
+    passwordHash: hashPassword(process.env.STAFF_ADMIN_PASSCODE || 'Admin@123'),
+    name: 'District Supervisor',
+    role: 'Administrator',
+    department: 'OSDMA State Command & Control',
+    badgeId: 'ADMIN001',
+  },
+  {
+    id: 'staff-ops-01',
+    staffId: 'OPS001',
+    passwordHash: hashPassword(process.env.STAFF_OPS_PASSCODE || 'Ops@123'),
+    name: 'Response Officer',
+    role: 'Operations Officer',
+    department: 'State Emergency Operation Centre',
+    badgeId: 'OPS001',
+  },
+];
+
+function isReportAllowedForStaffRole(report, role) {
+  if (!report) return false;
+  if (role === 'Administrator') return true;
+  if (role === 'Operations Officer') {
+    return true;
+  }
+  return false;
+}
+
+function maskNameForStaff(name) {
+  const clean = String(name || '').trim();
+  if (!clean) return 'Masked';
+  return clean
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((p) => (p.length <= 1 ? `${p}*` : `${p[0]}${'*'.repeat(Math.min(3, p.length - 1))}`))
+    .join(' ');
+}
+
+function sanitizeReportForStaffRole(report, role) {
+  if (!report) return null;
+  if (role === 'Operations Officer' && report.missingPersonDetails) {
+    return {
+      ...report,
+      missingPersonDetails: {
+        ...report.missingPersonDetails,
+        reporterName: maskNameForStaff(report.missingPersonDetails.reporterName),
+        reporterContact: 'Restricted to Supervisor role',
+      },
+    };
+  }
+  return report;
+}
+
+const ALLOWED_ORIGINS = new Set([
+  'http://localhost:5173',
+  'http://127.0.0.1:5173',
+  'http://localhost:4173',
+  'http://127.0.0.1:4173',
+]);
+
+function isAllowedOrigin(origin) {
+  if (ALLOWED_ORIGINS.has(origin)) return true;
+  try {
+    const url = new URL(origin);
+    const isLoopbackHost = url.hostname === 'localhost' || url.hostname === '127.0.0.1';
+    const port = Number(url.port);
+    return url.protocol === 'http:' && isLoopbackHost && port >= 5173 && port <= 5199;
+  } catch {
+    return false;
+  }
+}
+
+function setCorsHeaders(req, res) {
+  const origin = req.headers.origin;
+  if (origin && isAllowedOrigin(origin)) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+  }
+  res.setHeader('Access-Control-Allow-Credentials', 'true');
+  res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,DELETE,OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type,Accept');
+}
+
+function sendJson(req, res, statusCode, data, extraHeaders = {}) {
+  setCorsHeaders(req, res);
+  res.writeHead(statusCode, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'X-Content-Type-Options': 'nosniff',
+    'X-Frame-Options': 'DENY',
+    'Referrer-Policy': 'no-referrer',
+    'Cache-Control': 'no-store',
+    ...extraHeaders,
+  });
+  res.end(JSON.stringify(data));
+}
+
+function readBodyBuffer(req) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let total = 0;
+    req.on('data', (chunk) => {
+      total += chunk.length;
+      if (total > 20 * 1024 * 1024) {
+        const err = new Error('Payload too large');
+        err.statusCode = 413;
+        reject(err);
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks)));
+    req.on('error', reject);
+  });
+}
+
+async function readJsonBody(req) {
+  const buf = await readBodyBuffer(req);
+  if (!buf.length) return {};
+  try {
+    return JSON.parse(buf.toString('utf8'));
+  } catch {
+    const err = new Error('Invalid JSON request body');
+    err.statusCode = 400;
+    throw err;
+  }
+}
+
+function signSession(payload) {
+  const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const sig = crypto.createHmac('sha256', SESSION_SECRET).update(encoded).digest('base64url');
+  return `${encoded}.${sig}`;
+}
+
+function verifySession(token) {
+  if (!token || !token.includes('.')) return null;
+  const [encoded, sig] = token.split('.');
+  if (!encoded || !sig) return null;
+  const expected = crypto.createHmac('sha256', SESSION_SECRET).update(encoded).digest('base64url');
+  const sigBuf = Buffer.from(sig, 'utf8');
+  const expBuf = Buffer.from(expected, 'utf8');
+  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+    return null;
+  }
+  try {
+    return JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8'));
+  } catch {
+    return null;
+  }
+}
+
+function getNamedCookie(req, cookieName) {
+  const cookieHeader = req.headers.cookie || '';
+  const cookies = Object.fromEntries(
+    cookieHeader
+      .split(';')
+      .map((part) => part.trim())
+      .filter(Boolean)
+      .map((part) => {
+        const idx = part.indexOf('=');
+        return idx === -1 ? [part, ''] : [part.slice(0, idx), decodeURIComponent(part.slice(idx + 1))];
+      })
+  );
+  return cookies[cookieName] || null;
+}
+
+function getSessionToken(req) {
+  return getNamedCookie(req, SESSION_COOKIE);
+}
+
+function getSessionUser(req, db) {
+  const token = getSessionToken(req);
+  if (!token || revokedSessionTokens.has(token)) return null;
+  const payload = verifySession(token);
+  if (!payload || payload.portal === 'staff') return null;
+  if (payload.exp && Date.now() > payload.exp) return null;
+  const user = db.users.find((u) => u.id === payload.id);
+  if (!user) return null;
+  if ((user.sessionVersion || 1) !== (payload.sv || 1)) return null;
+  return payload;
+}
+
+function getStaffSessionToken(req) {
+  return getNamedCookie(req, STAFF_SESSION_COOKIE);
+}
+
+function getStaffSessionUser(req) {
+  const token = getStaffSessionToken(req);
+  if (!token || revokedSessionTokens.has(token)) return null;
+  const payload = verifySession(token);
+  if (!payload || payload.portal !== 'staff') return null;
+  if (payload.exp && Date.now() > payload.exp) return null;
+  const staff = STAFF_ACCOUNTS.find((s) => s.id === payload.id);
+  if (!staff) return null;
+  return {
+    id: staff.id,
+    staffId: staff.staffId,
+    name: staff.name,
+    role: staff.role,
+    department: staff.department,
+    badgeId: staff.badgeId,
+  };
+}
+
+function makeRef(prefix) {
+  const rand = Math.floor(1000 + Math.random() * 9000);
+  return `ODC-${prefix}-${new Date().getFullYear()}-${rand}`;
+}
+
+const server = http.createServer(async (req, res) => {
+  if (req.method === 'OPTIONS') {
+    setCorsHeaders(req, res);
+    res.writeHead(204);
+    res.end();
+    return;
+  }
+
+  const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+  const pathname = url.pathname;
+  const db = loadDb();
+  const sessionUser = getSessionUser(req, db);
+  const staffSessionUser = getStaffSessionUser(req);
+
+  try {
+    // Health check
+    if (req.method === 'GET' && pathname === '/api/health') {
+      return sendJson(req, res, 200, {
+        ok: true,
+        aiMode: process.env.GEMINI_API_KEY?.trim() ? 'gemini-2.5-flash' : 'not-configured',
+        aiVisionConfigured: Boolean(process.env.GEMINI_API_KEY?.trim()),
+        aiImageDetectorConfigured: Boolean(process.env.LOCAL_AI_DETECTOR_URL?.trim()),
+        time: new Date().toISOString(),
+      });
+    }
+
+    // Registration Step 1 & 2: Mock Aadhaar OTP Request & Verification
+    if (req.method === 'POST' && pathname === '/api/citizen/auth/register/request-otp') {
+      const body = await readJsonBody(req);
+      const aadhaarRef = String(body.aadhaarRef || '').trim();
+      const last4 = String(body.last4 || '').trim();
+      if (!/^[a-f0-9]{64}$/i.test(aadhaarRef) || !/^\d{4}$/.test(last4)) {
+        return sendJson(req, res, 400, { error: 'invalid_aadhaar_ref' });
+      }
+      if (!checkRateLimit(`regotp:${aadhaarRef}`, 5, 10 * 60 * 1000)) {
+        return sendJson(req, res, 429, { error: 'rate_limited' });
+      }
+      if (db.users.some((u) => u.aadhaarRef === aadhaarRef)) {
+        return sendJson(req, res, 409, { error: 'duplicate_aadhaar' });
+      }
+      const testOtp = '123456';
+      const otpHash = crypto.createHmac('sha256', SESSION_SECRET).update(testOtp).digest('hex');
+      registerOtpStore.set(aadhaarRef, {
+        last4,
+        otpHash,
+        verified: false,
+        attempts: 0,
+        expiresAt: Date.now() + 10 * 60 * 1000,
+      });
+      return sendJson(req, res, 200, {
+        ok: true,
+        mode: 'MOCK_PROTOTYPE',
+        maskedAadhaar: `XXXX-XXXX-${last4}`,
+        testOtpHint: testOtp,
+      });
+    }
+
+    if (req.method === 'POST' && pathname === '/api/citizen/auth/register/verify-otp') {
+      const body = await readJsonBody(req);
+      const aadhaarRef = String(body.aadhaarRef || '').trim();
+      const otp = String(body.otp || '').trim();
+      const record = registerOtpStore.get(aadhaarRef);
+      if (!record || Date.now() > record.expiresAt) {
+        return sendJson(req, res, 400, { error: 'otp_expired' });
+      }
+      if (record.attempts >= 5) {
+        registerOtpStore.delete(aadhaarRef);
+        return sendJson(req, res, 429, { error: 'rate_limited' });
+      }
+      const inputHash = crypto.createHmac('sha256', SESSION_SECRET).update(otp).digest('hex');
+      if (!/^\d{6}$/.test(otp) || inputHash !== record.otpHash) {
+        record.attempts += 1;
+        return sendJson(req, res, 400, { error: 'invalid_otp' });
+      }
+      record.verified = true;
+      return sendJson(req, res, 200, { ok: true, maskedAadhaar: `XXXX-XXXX-${record.last4}` });
+    }
+
+    // Citizen Registration (Step 4: Create Account)
+    if (req.method === 'POST' && pathname === '/api/citizen/auth/register') {
+      const body = await readJsonBody(req);
+      const fullName = String(body.fullName || '').trim();
+      const aadhaarRef = String(body.aadhaarRef || '').trim();
+      const last4 = String(body.last4 || '').trim();
+      const phone = String(body.phone || '').trim();
+      const email = String(body.email || '').trim().toLowerCase();
+      const password = String(body.password || '');
+      const confirmPassword = String(body.confirmPassword || '');
+      const district = String(body.district || '').trim();
+      const block = String(body.block || '').trim();
+      const gramPanchayat = String(body.gramPanchayat || '').trim();
+      const village = String(body.village || '').trim();
+      const acceptedTerms = Boolean(body.acceptedTerms);
+
+      const otpRecord = registerOtpStore.get(aadhaarRef);
+      if (!otpRecord || !otpRecord.verified || Date.now() > otpRecord.expiresAt) {
+        return sendJson(req, res, 403, { error: 'aadhaar_verification_required' });
+      }
+      if (!fullName || !/^\d{10}$/.test(phone) || !/^\d{4}$/.test(last4)) {
+        return sendJson(req, res, 400, { error: 'invalid_details' });
+      }
+      if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        return sendJson(req, res, 400, { error: 'invalid_email' });
+      }
+      if (password.length < 8 || !/[A-Za-z]/.test(password) || !/\d/.test(password)) {
+        return sendJson(req, res, 400, { error: 'weak_password' });
+      }
+      if (password !== confirmPassword) {
+        return sendJson(req, res, 400, { error: 'password_mismatch' });
+      }
+      if (!acceptedTerms) {
+        return sendJson(req, res, 400, { error: 'terms_required' });
+      }
+      if (db.users.some((u) => u.aadhaarRef === aadhaarRef)) {
+        return sendJson(req, res, 409, { error: 'duplicate_aadhaar' });
+      }
+      if (db.users.some((u) => u.phone === phone)) {
+        return sendJson(req, res, 409, { error: 'duplicate_phone' });
+      }
+      if (email && db.users.some((u) => (u.email || '').toLowerCase() === email)) {
+        return sendJson(req, res, 409, { error: 'duplicate_email' });
+      }
+
+      const newUser = {
+        id: `citizen-${crypto.randomUUID().slice(0, 8)}`,
+        phone,
+        email,
+        aadhaarRef,
+        aadhaarLast4: last4,
+        aadhaarVerified: true,
+        aadhaarVerificationMode: 'MOCK_PROTOTYPE',
+        aadhaarVerifiedAt: new Date().toISOString(),
+        passwordHash: hashPassword(password),
+        sessionVersion: 1,
+        name: fullName,
+        district,
+        block,
+        gramPanchayat,
+        village,
+        preferredLanguage: body.preferredLanguage === 'or' ? 'or' : 'en',
+        verified: true,
+        createdAt: new Date().toISOString().slice(0, 10),
+      };
+      db.users.push(newUser);
+      saveDb(db);
+      registerOtpStore.delete(aadhaarRef);
+      return sendJson(req, res, 201, {
+        ok: true,
+        user: { id: newUser.id, name: newUser.name },
+      });
+    }
+
+    // Citizen Login Method A: Aadhaar + Mock OTP
+    if (req.method === 'POST' && pathname === '/api/citizen/auth/login-otp/request') {
+      const body = await readJsonBody(req);
+      const aadhaarRef = String(body.aadhaarRef || '').trim();
+      const last4 = String(body.last4 || '').trim();
+      if (!/^[a-f0-9]{64}$/i.test(aadhaarRef) || !/^\d{4}$/.test(last4)) {
+        return sendJson(req, res, 400, { error: 'invalid_aadhaar' });
+      }
+      if (!checkRateLimit(`loginotp:${aadhaarRef}`, 5, 10 * 60 * 1000)) {
+        return sendJson(req, res, 429, { error: 'rate_limited' });
+      }
+      const user = db.users.find((u) => u.aadhaarRef === aadhaarRef);
+      if (!user) {
+        return sendJson(req, res, 404, { error: 'account_not_found' });
+      }
+      const testOtp = '123456';
+      const otpHash = crypto.createHmac('sha256', SESSION_SECRET).update(testOtp).digest('hex');
+      loginOtpStore.set(aadhaarRef, {
+        userId: user.id,
+        otpHash,
+        attempts: 0,
+        expiresAt: Date.now() + 5 * 60 * 1000,
+      });
+      return sendJson(req, res, 200, {
+        ok: true,
+        mode: 'MOCK_PROTOTYPE',
+        maskedAadhaar: `XXXX-XXXX-${last4}`,
+        testOtpHint: testOtp,
+      });
+    }
+
+    if (req.method === 'POST' && pathname === '/api/citizen/auth/login-otp/verify') {
+      const body = await readJsonBody(req);
+      const aadhaarRef = String(body.aadhaarRef || '').trim();
+      const otp = String(body.otp || '').trim();
+      const rememberMe = Boolean(body.rememberMe);
+      const record = loginOtpStore.get(aadhaarRef);
+      if (!record || Date.now() > record.expiresAt) {
+        return sendJson(req, res, 400, { error: 'otp_expired' });
+      }
+      if (record.attempts >= 5) {
+        loginOtpStore.delete(aadhaarRef);
+        return sendJson(req, res, 429, { error: 'rate_limited' });
+      }
+      const inputHash = crypto.createHmac('sha256', SESSION_SECRET).update(otp).digest('hex');
+      if (!/^\d{6}$/.test(otp) || inputHash !== record.otpHash) {
+        record.attempts += 1;
+        return sendJson(req, res, 401, { error: 'invalid_otp' });
+      }
+      loginOtpStore.delete(aadhaarRef);
+      const user = db.users.find((u) => u.id === record.userId);
+      if (!user) return sendJson(req, res, 404, { error: 'account_not_found' });
+
+      const maxAgeSec = rememberMe ? 30 * 24 * 60 * 60 : 24 * 60 * 60;
+      const token = signSession({
+        id: user.id,
+        name: user.name,
+        phone: user.phone,
+        sv: user.sessionVersion || 1,
+        exp: Date.now() + maxAgeSec * 1000,
+      });
+      const cookieAttrs = [
+        `${SESSION_COOKIE}=${encodeURIComponent(token)}`,
+        'HttpOnly',
+        'Path=/',
+        'SameSite=Lax',
+        ...(rememberMe ? [`Max-Age=${maxAgeSec}`] : []),
+      ].join('; ');
+      return sendJson(
+        req,
+        res,
+        200,
+        { id: user.id, name: user.name },
+        { 'Set-Cookie': cookieAttrs }
+      );
+    }
+
+    // Citizen Login Method B: Aadhaar (or Phone/Email) + Password
+    if (req.method === 'POST' && pathname === '/api/citizen/auth/login') {
+      const body = await readJsonBody(req);
+      const aadhaarRef = String(body.aadhaarRef || '').trim();
+      const identifier = String(body.identifier || body.phone || '').trim();
+      const password = String(body.password || body.passcode || '');
+      const rememberMe = Boolean(body.rememberMe);
+
+      const lookupKey = aadhaarRef || identifier.toLowerCase();
+      if (!lookupKey || !password) {
+        return sendJson(req, res, 400, { error: 'Invalid credentials' });
+      }
+      if (!checkRateLimit(`login:${lookupKey}`, 10, 10 * 60 * 1000)) {
+        return sendJson(req, res, 429, { error: 'Too many login attempts' });
+      }
+
+      const user = aadhaarRef
+        ? db.users.find((u) => u.aadhaarRef === aadhaarRef)
+        : db.users.find(
+            (u) =>
+              u.phone === identifier ||
+              (u.email && u.email.toLowerCase() === identifier.toLowerCase())
+          );
+
+      if (!user || !verifyPassword(password, user.passwordHash)) {
+        return sendJson(req, res, 401, { error: 'Invalid credentials' });
+      }
+
+      const maxAgeSec = rememberMe ? 30 * 24 * 60 * 60 : 24 * 60 * 60;
+      const token = signSession({
+        id: user.id,
+        name: user.name,
+        phone: user.phone,
+        sv: user.sessionVersion || 1,
+        exp: Date.now() + maxAgeSec * 1000,
+      });
+
+      const cookieAttrs = [
+        `${SESSION_COOKIE}=${encodeURIComponent(token)}`,
+        'HttpOnly',
+        'Path=/',
+        'SameSite=Lax',
+        ...(rememberMe ? [`Max-Age=${maxAgeSec}`] : []),
+      ].join('; ');
+
+      return sendJson(
+        req,
+        res,
+        200,
+        { id: user.id, name: user.name },
+        { 'Set-Cookie': cookieAttrs }
+      );
+    }
+
+    // Citizen Logout (invalidates server token + clears cookie)
+    if (req.method === 'POST' && pathname === '/api/citizen/auth/logout') {
+      const token = getSessionToken(req);
+      if (token) revokedSessionTokens.add(token);
+      return sendJson(
+        req,
+        res,
+        200,
+        { ok: true },
+        {
+          'Set-Cookie': `${SESSION_COOKIE}=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0`,
+        }
+      );
+    }
+
+    // Current Session Check
+    if (req.method === 'GET' && pathname === '/api/citizen/auth/me') {
+      if (!sessionUser) return sendJson(req, res, 401, { error: 'Unauthorized' });
+      return sendJson(req, res, 200, { id: sessionUser.id, name: sessionUser.name });
+    }
+
+    // Forgot Password (Mock Prototype Verification Flow)
+    if (req.method === 'POST' && pathname === '/api/citizen/auth/forgot-password/request-otp') {
+      const body = await readJsonBody(req);
+      const identifier = String(body.identifier || '').trim();
+      if (!identifier) return sendJson(req, res, 400, { error: 'Identifier required' });
+      if (!checkRateLimit(`fp:${identifier.toLowerCase()}`, 5, 10 * 60 * 1000)) {
+        return sendJson(req, res, 429, { error: 'Too many requests' });
+      }
+      const user = db.users.find(
+        (u) =>
+          u.phone === identifier ||
+          (u.email && u.email.toLowerCase() === identifier.toLowerCase())
+      );
+      if (!user) {
+        return sendJson(req, res, 404, { error: 'Account not found' });
+      }
+      const testOtp = '123456';
+      const otpHash = crypto.createHmac('sha256', SESSION_SECRET).update(testOtp).digest('hex');
+      forgotOtpStore.set(identifier.toLowerCase(), {
+        userId: user.id,
+        otpHash,
+        verified: false,
+        attempts: 0,
+        expiresAt: Date.now() + 5 * 60 * 1000,
+      });
+      return sendJson(req, res, 200, {
+        ok: true,
+        mode: 'MOCK_PROTOTYPE',
+        testOtpHint: testOtp,
+      });
+    }
+
+    if (req.method === 'POST' && pathname === '/api/citizen/auth/forgot-password/verify-otp') {
+      const body = await readJsonBody(req);
+      const identifier = String(body.identifier || '').trim().toLowerCase();
+      const otp = String(body.otp || '').trim();
+      const record = forgotOtpStore.get(identifier);
+      if (!record || Date.now() > record.expiresAt) {
+        return sendJson(req, res, 400, { error: 'OTP expired or not requested' });
+      }
+      if (record.attempts >= 5) {
+        forgotOtpStore.delete(identifier);
+        return sendJson(req, res, 429, { error: 'Maximum attempts exceeded' });
+      }
+      const inputHash = crypto.createHmac('sha256', SESSION_SECRET).update(otp).digest('hex');
+      if (!/^\d{6}$/.test(otp) || inputHash !== record.otpHash) {
+        record.attempts += 1;
+        return sendJson(req, res, 400, { error: 'Invalid OTP' });
+      }
+      record.verified = true;
+      return sendJson(req, res, 200, { ok: true });
+    }
+
+    if (req.method === 'POST' && pathname === '/api/citizen/auth/forgot-password/reset') {
+      const body = await readJsonBody(req);
+      const identifier = String(body.identifier || '').trim().toLowerCase();
+      const newPassword = String(body.newPassword || '');
+      const confirmPassword = String(body.confirmPassword || '');
+      const record = forgotOtpStore.get(identifier);
+      if (!record || !record.verified || Date.now() > record.expiresAt) {
+        return sendJson(req, res, 403, { error: 'Verification required' });
+      }
+      if (newPassword.length < 8 || !/[A-Za-z]/.test(newPassword) || !/\d/.test(newPassword)) {
+        return sendJson(req, res, 400, { error: 'weak_password' });
+      }
+      if (newPassword !== confirmPassword) {
+        return sendJson(req, res, 400, { error: 'password_mismatch' });
+      }
+      const user = db.users.find((u) => u.id === record.userId);
+      if (!user) return sendJson(req, res, 404, { error: 'Account not found' });
+      user.passwordHash = hashPassword(newPassword);
+      user.sessionVersion = (user.sessionVersion || 1) + 1;
+      saveDb(db);
+      forgotOtpStore.delete(identifier);
+      return sendJson(req, res, 200, { ok: true });
+    }
+
+    // Alerts
+    if (req.method === 'GET' && pathname === '/api/citizen/alerts') {
+      return sendJson(req, res, 200, db.alerts);
+    }
+    if (req.method === 'GET' && pathname === '/api/citizen/alerts/history') {
+      return sendJson(req, res, 200, db.alertHistory);
+    }
+
+    // Shelters & Recovery Map
+    if (req.method === 'GET' && pathname === '/api/citizen/shelters') {
+      return sendJson(req, res, 200, db.shelters);
+    }
+    if (req.method === 'GET' && pathname === '/api/citizen/recovery-reports') {
+      return sendJson(req, res, 200, db.recoveryReports);
+    }
+    if (req.method === 'GET' && pathname === '/api/citizen/map-layers') {
+      const now = new Date().toISOString();
+      const recoveryFeatures = (db.recoveryReports || [])
+        .filter((r) => typeof r.latitude === 'number' && typeof r.longitude === 'number')
+        .map((r) => ({
+          id: r.id,
+          layer: 'recovery',
+          title: r.title,
+          description: r.description,
+          locality: r.locality || 'Odisha',
+          latitude: r.latitude,
+          longitude: r.longitude,
+          severity: r.status === 'resolved' ? 'low' : 'medium',
+          categoryLabel: r.assignedDepartment || 'Recovery',
+          isDemoData: r.id === 'rec-1' || r.id === 'rec-2',
+          sourceName:
+            r.id === 'rec-1' || r.id === 'rec-2'
+              ? 'Demo Recovery Seed'
+              : 'Citizen Recovery Report',
+          lastUpdated: r.updatedAt || r.submittedAt || now,
+        }));
+
+      const illustrativeLayers = [
+        {
+          id: 'demo-flood-1',
+          layer: 'flood',
+          title: 'Mahanadi Delta Low-Lying Waterlogging (Demo)',
+          titleOr: 'ମହାନଦୀ ଡେଲ୍ଟା ନିଚ୍ଚା ଅଞ୍ଚଳ ଜଳବନ୍ଦୀ (ନମୁନା)',
+          description:
+            'Illustrative flood-prone pocket along deltaic embankments. Follow official OSDMA advisories.',
+          descriptionOr:
+            'ଡେଲ୍ଟା କେନାଲ କୂଳର ନମୁନା ଜଳମଗ୍ନ ଅଞ୍ଚଳ। ସର୍ବଦା ସରକାରୀ OSDMA ସୂଚନା ଅନୁସରଣ କରନ୍ତୁ।',
+          locality: 'Kendrapara Delta',
+          latitude: 20.52,
+          longitude: 86.65,
+          radiusPx: 74,
+          severity: 'high',
+          categoryLabel: 'Flood Zone',
+          categoryLabelOr: 'ବନ୍ୟା ଅଞ୍ଚଳ',
+          isDemoData: true,
+          sourceName: 'Illustrative Demo Data',
+          lastUpdated: now,
+        },
+        {
+          id: 'demo-flood-2',
+          layer: 'flood',
+          title: 'Puri Coastal Backwater Inundation Zone (Demo)',
+          titleOr: 'ପୁରୀ ଉପକୂଳ ଜଳବନ୍ଦୀ ଅଞ୍ଚଳ (ନମୁନା)',
+          description: 'Illustrative coastal drainage waterlogging area.',
+          descriptionOr: 'ଉପକୂଳ ନିଚ୍ଚା ୱାର୍ଡ ନିକଟରେ ନମୁନା ଜଳବନ୍ଦୀ ଅଞ୍ଚଳ।',
+          locality: 'Konark – Gop Belt, Puri',
+          latitude: 19.93,
+          longitude: 86.08,
+          radiusPx: 64,
+          severity: 'medium',
+          categoryLabel: 'Flood Zone',
+          categoryLabelOr: 'ବନ୍ୟା ଅଞ୍ଚଳ',
+          isDemoData: true,
+          sourceName: 'Illustrative Demo Data',
+          lastUpdated: now,
+        },
+        {
+          id: 'demo-warn-1',
+          layer: 'warnings',
+          title: 'Coastal Wind & Squall Advisory Zone (Demo)',
+          titleOr: 'ଉପକୂଳ ପବନ ସତର୍କତା ଅଞ୍ଚଳ (ନମୁନା)',
+          description: 'Illustrative coastal warning boundary for demonstration.',
+          descriptionOr: 'ପ୍ରଦର୍ଶନ ପାଇଁ ନମୁନା ଉପକୂଳ ସତର୍କତା ସୀମା।',
+          locality: 'Puri – Jagatsinghpur Coast',
+          latitude: 20.12,
+          longitude: 86.25,
+          radiusPx: 88,
+          severity: 'high',
+          categoryLabel: 'Warning Zone',
+          categoryLabelOr: 'ସତର୍କତା ଅଞ୍ଚଳ',
+          isDemoData: true,
+          sourceName: 'Illustrative Demo Data',
+          lastUpdated: now,
+        },
+        {
+          id: 'demo-hazard-1',
+          layer: 'hazards',
+          title: 'Fallen Tree Across Approach Road (Demo)',
+          titleOr: 'ରାସ୍ତାରେ ପଡ଼ିଥିବା ଗଛ (ନମୁନା)',
+          description: 'Illustrative road blockage hazard waiting for ODRAF/Forest clearance.',
+          descriptionOr: 'ODRAF/ବନ ବିଭାଗ ସଫା ପାଇଁ ଅପେକ୍ଷାରତ ନମୁନା ରାସ୍ତା ଅବରୋଧ।',
+          locality: 'Nimapada, Puri',
+          latitude: 20.06,
+          longitude: 86.01,
+          severity: 'high',
+          categoryLabel: 'Fallen Tree',
+          categoryLabelOr: 'ପଡ଼ିଥିବା ଗଛ',
+          isDemoData: true,
+          sourceName: 'Illustrative Demo Data',
+          lastUpdated: now,
+        },
+      ];
+
+      return sendJson(req, res, 200, [...illustrativeLayers, ...recoveryFeatures]);
+    }
+    if (req.method === 'GET' && pathname === '/api/citizen/safety-guides') {
+      return sendJson(req, res, 200, []);
+    }
+
+    // AI Photo Verification (Login required for Personal Damage Report)
+    if (req.method === 'POST' && pathname === '/api/citizen/damage-reports/analyze-photo') {
+      if (!sessionUser) return sendJson(req, res, 401, { available: false, error: 'Unauthorized' });
+      const buf = await readBodyBuffer(req);
+      const { fields, files } = parseMultipart(buf, req.headers['content-type']);
+      const photo = files[0];
+      if (!photo) {
+        return sendJson(req, res, 400, { available: false, error: 'Photo is required' });
+      }
+      if (!detectSafeImageExt(photo.buffer)) {
+        return sendJson(req, res, 400, {
+          available: false,
+          validFormat: false,
+          error: 'Unsupported or invalid image file',
+        });
+      }
+      let reportLocation = null;
+      try {
+        if (fields.location) reportLocation = JSON.parse(fields.location);
+      } catch {
+        // Ignore malformed location
+      }
+      const advice = await verifyPhotoWithAi({
+        buffer: photo.buffer,
+        mimeType: photo.mimeType,
+        fileName: photo.fileName,
+        category: fields.category || 'other',
+        reportLocation,
+        knownHashes: db.photoHashes || {},
+      });
+      // Return citizen-safe metadata (do not expose raw GPS coordinates)
+      return sendJson(req, res, 200, {
+        ...advice,
+        exif: {
+          gpsStatus: advice.exif?.gpsStatus ?? 'GPS_NOT_FOUND',
+          gpsDetected: advice.exif?.gpsDetected ?? false,
+          capturedAt: advice.exif?.capturedAt ?? null,
+          metadataStatus: advice.exif?.metadataStatus ?? 'missing',
+        },
+      });
+    }
+
+    // Submit Personal Damage Report (Login required + AI verification + department routing)
+    if (req.method === 'POST' && pathname === '/api/citizen/damage-reports') {
+      if (!sessionUser) return sendJson(req, res, 401, { error: 'Unauthorized' });
+      const buf = await readBodyBuffer(req);
+      const { fields, files } = parseMultipart(buf, req.headers['content-type']);
+
+      const clientRequestId = String(fields.clientRequestId || '').trim();
+      if (clientRequestId) {
+        const existing = db.reports.find(
+          (r) =>
+            r.category === 'damage' &&
+            r.ownerId === sessionUser.id &&
+            r.clientRequestId === clientRequestId
+        );
+        if (existing) {
+          return sendJson(req, res, 200, {
+            referenceId: existing.referenceId,
+            submittedAt: existing.submittedAt,
+            status: existing.status,
+            assignedDepartment: existing.assignedDepartment,
+            departmentCode: existing.departmentCode,
+            aiVerification: existing.aiVerification,
+            deduplicated: true,
+          });
+        }
+      }
+
+      const category = String(fields.category || '').trim() || 'other';
+      let location = { mode: 'manual', locality: 'Odisha' };
+      try {
+        if (fields.location) location = JSON.parse(fields.location);
+      } catch {
+        // Ignore malformed location
+      }
+      const whatHappened = String(fields.whatHappened || '').trim();
+      if (!whatHappened) {
+        return sendJson(req, res, 400, { error: 'Damage description is required.' });
+      }
+      const whereHappened = String(fields.whereHappened || location.locality || 'Odisha').trim();
+
+      for (const f of files) {
+        if (!detectSafeImageExt(f.buffer)) {
+          return sendJson(req, res, 400, { error: 'Unsupported or invalid image file' });
+        }
+      }
+
+      const now = new Date().toISOString();
+      const referenceId = makeRef('DMG');
+      const reportId = `rep-${Date.now()}`;
+
+      let aiResult = null;
+      const evidence = [];
+      if (files.length > 0) {
+        aiResult = await verifyPhotoWithAi({
+          buffer: files[0].buffer,
+          mimeType: files[0].mimeType,
+          fileName: files[0].fileName,
+          category,
+          description: whatHappened,
+          reportLocation: location,
+          knownHashes: db.photoHashes || {},
+        });
+        if (aiResult.hash) {
+          db.photoHashes[aiResult.hash] = {
+            at: now,
+            referenceId,
+            structuralBins: aiResult.structuralBins,
+            sizeBytes: aiResult.sizeBytes,
+          };
+        }
+        fs.mkdirSync(DAMAGE_UPLOADS_DIR, { recursive: true });
+        files.forEach((f, idx) => {
+          const ext = detectSafeImageExt(f.buffer) || 'jpg';
+          const safeName = `${referenceId}-photo-${idx + 1}.${ext}`;
+          fs.writeFileSync(path.join(DAMAGE_UPLOADS_DIR, safeName), f.buffer);
+          evidence.push({
+            fileName: safeName,
+            mimeType: f.mimeType,
+            sizeBytes: f.buffer.length,
+            uploadedAt: now,
+            storageDir: 'damage',
+          });
+        });
+      }
+
+      const finalCategory =
+        category === 'other' && aiResult?.suggestedCategory ? aiResult.suggestedCategory : category;
+      const dept = resolveDepartment(finalCategory);
+      const ownerId = sessionUser?.id || 'guest';
+
+      const evidenceVerification = aiResult
+        ? {
+            exif: aiResult.exif,
+            reportLocation: {
+              locality: whereHappened,
+              latitude: typeof location.latitude === 'number' ? location.latitude : null,
+              longitude: typeof location.longitude === 'number' ? location.longitude : null,
+            },
+            locationComparison: aiResult.locationComparison,
+            aiAnalysis: aiResult.aiAnalysis,
+            aiAuthenticity: aiResult.aiAuthenticity,
+            checksSummary: aiResult.checksSummary,
+            duplicateInfo: aiResult.duplicateInfo,
+            assessment: aiResult.assessment,
+            verificationHistory: [
+              {
+                actor: 'system',
+                action: 'automated_advisory_check',
+                result: aiResult.assessment?.result || 'Needs Review',
+                timestamp: now,
+              },
+            ],
+            staffDecision: null,
+          }
+        : null;
+
+      const newReport = {
+        id: reportId,
+        ownerId,
+        clientRequestId: clientRequestId || undefined,
+        referenceId,
+        category: 'damage',
+        damageCategory: finalCategory,
+        title: `${finalCategory.replace('_', ' ').toUpperCase()} — ${whereHappened}`,
+        description: whatHappened,
+        submittedAt: now,
+        updatedAt: now,
+        status: 'forwarded',
+        locationLabel: whereHappened,
+        latitude: location.latitude,
+        longitude: location.longitude,
+        assignedDepartment: dept.name,
+        departmentCode: dept.code,
+        evidence,
+        evidenceVerification,
+        aiVerification: aiResult
+          ? {
+              verified: Boolean(aiResult.available && aiResult.relevant && aiResult.clarityOk),
+              confidence: aiResult.confidence,
+              severity: aiResult.severity,
+              source: aiResult.verificationSource,
+              summary: aiResult.message,
+              assessmentResult: aiResult.assessment?.result,
+            }
+          : {
+              verified: false,
+              summary: 'Submitted without photo; routed by citizen-selected category.',
+            },
+        timeline: [
+          {
+            status: 'submitted',
+            timestamp: now,
+            explanation: 'Damage report received by Odisha Disaster Connect.',
+          },
+          {
+            status: 'forwarded',
+            timestamp: now,
+            explanation: aiResult
+              ? `Advisory Evidence Check (${aiResult.assessment?.result || 'Needs Review'}): ${aiResult.message} Dispatched to ${dept.name} (${dept.code}).`
+              : `Automatically routed to ${dept.name} (${dept.code}).`,
+          },
+        ],
+      };
+
+      db.reports.unshift(newReport);
+
+      if (typeof location.latitude === 'number' && typeof location.longitude === 'number') {
+        db.recoveryReports.unshift({
+          id: `rec-${Date.now()}`,
+          referenceId,
+          category: finalCategory,
+          title: newReport.title,
+          description: whatHappened,
+          locality: whereHappened,
+          latitude: location.latitude,
+          longitude: location.longitude,
+          status: 'verified',
+          verificationTier: aiResult?.relevant ? 'verified' : 'unverified',
+          assignedDepartment: dept.name,
+          departmentCode: dept.code,
+          submittedAt: now,
+          updatedAt: now,
+        });
+      }
+
+      saveDb(db);
+      return sendJson(req, res, 201, {
+        referenceId,
+        submittedAt: now,
+        status: newReport.status,
+        assignedDepartment: dept.name,
+        departmentCode: dept.code,
+        aiVerification: newReport.aiVerification,
+      });
+    }
+
+    // Local / Free AI Image Authenticity Check Endpoint
+    if (req.method === 'POST' && pathname === '/api/citizen/photos/check-authenticity') {
+      const buf = await readBodyBuffer(req);
+      const { files } = parseMultipart(buf, req.headers['content-type']);
+      const photo = files[0];
+      if (!photo) {
+        return sendJson(req, res, 400, { error: 'Photo is required' });
+      }
+      if (photo.buffer.length > 5 * 1024 * 1024) {
+        return sendJson(req, res, 400, { error: 'Photo exceeds 5 MB limit' });
+      }
+      const ext = detectSafeImageExt(photo.buffer);
+      if (!ext) {
+        return sendJson(req, res, 400, { error: 'Unsupported or invalid image file' });
+      }
+      const mimeMap = { jpg: 'image/jpeg', png: 'image/png', webp: 'image/webp' };
+      const result = await assessAiImageAuthenticity({
+        buffer: photo.buffer,
+        mimeType: mimeMap[ext] || photo.mimeType,
+        fileName: photo.fileName,
+      });
+      return sendJson(req, res, 200, result);
+    }
+
+    // Guest Emergency Photo Pre-Submit Validation (No login required)
+    if (req.method === 'POST' && pathname === '/api/citizen/emergency-reports/validate-photo') {
+      const buf = await readBodyBuffer(req);
+      const { fields, files } = parseMultipart(buf, req.headers['content-type']);
+      const photo = files[0];
+      if (!photo) {
+        return sendJson(req, res, 400, { available: false, validFormat: false, error: 'Photo is required' });
+      }
+      if (photo.buffer.length > 5 * 1024 * 1024) {
+        return sendJson(req, res, 400, { available: false, validFormat: false, error: 'Photo exceeds 5 MB limit' });
+      }
+      if (!detectSafeImageExt(photo.buffer)) {
+        return sendJson(req, res, 400, {
+          available: false,
+          validFormat: false,
+          error: 'Unsupported or invalid image file',
+        });
+      }
+      let reportLocation = null;
+      try {
+        if (fields.location) reportLocation = JSON.parse(fields.location);
+      } catch {
+        // Ignore malformed location
+      }
+      const advice = await verifyPhotoWithAi({
+        buffer: photo.buffer,
+        mimeType: photo.mimeType,
+        fileName: photo.fileName,
+        category: fields.category || 'other',
+        reportLocation,
+        knownHashes: db.photoHashes || {},
+      });
+      return sendJson(req, res, 200, {
+        ...advice,
+        exif: {
+          gpsStatus: advice.exif?.gpsStatus ?? 'GPS_NOT_FOUND',
+          gpsDetected: advice.exif?.gpsDetected ?? false,
+          capturedAt: advice.exif?.capturedAt ?? null,
+          metadataStatus: advice.exif?.metadataStatus ?? 'missing',
+        },
+      });
+    }
+
+    // Guest Emergency Report (No login required; supports multipart photo evidence)
+    if (req.method === 'POST' && pathname === '/api/citizen/emergency-reports') {
+      const contentType = req.headers['content-type'] || '';
+      let category = 'other_urgent';
+      let description = '';
+      let clientRequestId = '';
+      let location = { mode: 'manual', locality: 'Odisha' };
+      let uploadedFiles = [];
+
+      if (contentType.includes('multipart/form-data')) {
+        const buf = await readBodyBuffer(req);
+        const { fields, files } = parseMultipart(buf, contentType);
+        category = String(fields.category || 'other_urgent');
+        description = String(fields.description || '').trim();
+        clientRequestId = String(fields.clientRequestId || '').trim();
+        try {
+          if (fields.location) location = JSON.parse(fields.location);
+        } catch {
+          // Ignore malformed location JSON
+        }
+        uploadedFiles = files;
+      } else {
+        const body = await readJsonBody(req);
+        category = String(body.category || 'other_urgent');
+        description = String(body.description || '').trim();
+        clientRequestId = String(body.clientRequestId || '').trim();
+        location = body.location || { mode: 'manual', locality: 'Odisha' };
+      }
+
+      if (clientRequestId) {
+        const existing = db.reports.find(
+          (r) => r.category === 'emergency' && r.clientRequestId === clientRequestId
+        );
+        if (existing) {
+          return sendJson(req, res, 200, {
+            referenceId: existing.referenceId,
+            submittedAt: existing.submittedAt,
+            status: existing.status,
+            assignedDepartment: existing.assignedDepartment,
+            departmentCode: existing.departmentCode,
+            photoCount: Array.isArray(existing.evidence) ? existing.evidence.length : 0,
+            deduplicated: true,
+          });
+        }
+      }
+
+      if (!description) {
+        return sendJson(req, res, 400, { error: 'Description is required' });
+      }
+      if (uploadedFiles.length > 3) {
+        return sendJson(req, res, 400, { error: 'Maximum 3 photos allowed per report' });
+      }
+
+      const maxBytes = 5 * 1024 * 1024;
+      const validatedPhotos = [];
+      for (const f of uploadedFiles) {
+        if (f.buffer.length > maxBytes) {
+          return sendJson(req, res, 400, { error: 'Photo exceeds 5 MB limit' });
+        }
+        const ext = detectSafeImageExt(f.buffer);
+        if (!ext) {
+          return sendJson(req, res, 400, { error: 'Unsupported or invalid image file' });
+        }
+        validatedPhotos.push({ ext, mimeType: f.mimeType, buffer: f.buffer });
+      }
+
+      const deptMap = {
+        trapped_rescue: { code: 'DEPT-ODRAF', name: 'ODRAF / Fire & Rescue Control Room' },
+        flood_water: { code: 'DEPT-DEOC', name: 'District Emergency Operations Centre (DEOC)' },
+        electric_hazard: { code: 'DEPT-ENERGY', name: 'TPCODL / Energy & Power Restoration Wing' },
+        road_blocked: { code: 'DEPT-PWD-ROADS', name: 'PWD / Rural Works Road Clearance Division' },
+        medical_emergency: { code: 'DEPT-HEALTH-108', name: '108 Emergency Medical & Ambulance Desk' },
+        fire_hazard: { code: 'DEPT-FIRE', name: 'Odisha Fire & Emergency Services' },
+        other_urgent: { code: 'DEPT-DEOC', name: 'District Emergency Operations Centre (DEOC)' },
+      };
+      const dept = deptMap[category] || deptMap.other_urgent;
+      const now = new Date().toISOString();
+      const referenceId = makeRef('EMG');
+
+      const evidence = [];
+      let emergencyAiResult = null;
+      if (validatedPhotos.length > 0) {
+        fs.mkdirSync(EMERGENCY_UPLOADS_DIR, { recursive: true });
+        validatedPhotos.forEach((p, idx) => {
+          const safeName = `${referenceId}-photo-${idx + 1}.${p.ext}`;
+          fs.writeFileSync(path.join(EMERGENCY_UPLOADS_DIR, safeName), p.buffer);
+          evidence.push({
+            fileName: safeName,
+            mimeType: p.mimeType,
+            sizeBytes: p.buffer.length,
+            uploadedAt: now,
+            storageDir: 'emergency',
+          });
+        });
+
+        emergencyAiResult = await verifyPhotoWithAi({
+          buffer: validatedPhotos[0].buffer,
+          mimeType: validatedPhotos[0].mimeType,
+          fileName: evidence[0].fileName,
+          category,
+          description,
+          reportLocation: location,
+          knownHashes: db.photoHashes || {},
+        });
+        if (emergencyAiResult.hash) {
+          db.photoHashes[emergencyAiResult.hash] = {
+            at: now,
+            referenceId,
+            structuralBins: emergencyAiResult.structuralBins,
+            sizeBytes: emergencyAiResult.sizeBytes,
+          };
+        }
+      }
+
+      const emergencyEvidenceVerification = emergencyAiResult
+        ? {
+            exif: emergencyAiResult.exif,
+            reportLocation: {
+              locality: location.locality || 'Odisha',
+              latitude: typeof location.latitude === 'number' ? location.latitude : null,
+              longitude: typeof location.longitude === 'number' ? location.longitude : null,
+            },
+            locationComparison: emergencyAiResult.locationComparison,
+            aiAnalysis: emergencyAiResult.aiAnalysis,
+            aiAuthenticity: emergencyAiResult.aiAuthenticity,
+            checksSummary: emergencyAiResult.checksSummary,
+            duplicateInfo: emergencyAiResult.duplicateInfo,
+            assessment: emergencyAiResult.assessment,
+            verificationHistory: [
+              {
+                actor: 'system',
+                action: 'automated_advisory_check',
+                result: emergencyAiResult.assessment?.result || 'Needs Review',
+                timestamp: now,
+              },
+            ],
+            staffDecision: null,
+          }
+        : null;
+
+      const report = {
+        id: `rep-${Date.now()}`,
+        ownerId: sessionUser?.id || 'guest',
+        clientRequestId: clientRequestId || undefined,
+        referenceId,
+        category: 'emergency',
+        title: `Emergency Report (${category.replace('_', ' ')}) — ${location.locality || 'Odisha'}`,
+        description,
+        submittedAt: now,
+        updatedAt: now,
+        status: 'received',
+        locationLabel: location.locality || 'Odisha',
+        latitude: location.latitude,
+        longitude: location.longitude,
+        assignedDepartment: dept.name,
+        departmentCode: dept.code,
+        evidence,
+        evidenceVerification: emergencyEvidenceVerification,
+        timeline: [
+          {
+            status: 'received',
+            timestamp: now,
+            explanation: `Urgent emergency report routed to ${dept.name} (${dept.code}).`,
+          },
+        ],
+      };
+      db.reports.unshift(report);
+      saveDb(db);
+      return sendJson(req, res, 201, {
+        referenceId,
+        submittedAt: now,
+        status: 'received',
+        assignedDepartment: dept.name,
+        departmentCode: dept.code,
+        photoCount: evidence.length,
+        evidenceSummary: emergencyAiResult
+          ? {
+              gpsDetected: emergencyAiResult.exif?.gpsDetected ?? false,
+              gpsStatus: emergencyAiResult.locationComparison?.status ?? 'GPS_UNAVAILABLE',
+              distanceLabel: emergencyAiResult.locationComparison?.distanceLabel ?? null,
+              aiAvailable: emergencyAiResult.aiAnalysis?.available ?? false,
+              assessmentResult: emergencyAiResult.assessment?.result ?? 'Needs Review',
+            }
+          : null,
+      });
+    }
+
+    // Staff Portal Authentication (Strictly isolated from citizen session)
+    if (req.method === 'POST' && pathname === '/api/staff/auth/login') {
+      const body = await readJsonBody(req);
+      const isDemo = Boolean(body.demo);
+      const demoRole = String(body.demoRole || body.role || '').trim();
+      const staffIdInput = String(body.staffId || '').trim().toUpperCase();
+      const passcodeInput = String(body.passcode || body.password || '');
+      const rememberMe = Boolean(body.rememberMe);
+
+      let staff = null;
+      if (isDemo) {
+        if (demoRole === 'Operations Officer' || demoRole === 'ops') {
+          staff = STAFF_ACCOUNTS.find((s) => s.staffId === 'OPS001') || null;
+        } else if (
+          demoRole === 'Administrator' ||
+          demoRole === 'admin' ||
+          demoRole === 'Supervisor' ||
+          demoRole === 'supervisor'
+        ) {
+          staff = STAFF_ACCOUNTS.find((s) => s.staffId === 'ADMIN001') || STAFF_ACCOUNTS[0];
+        } else {
+          return sendJson(req, res, 400, { error: 'Unknown demo staff role.' });
+        }
+      } else {
+        if (!staffIdInput || !passcodeInput) {
+          return sendJson(req, res, 400, { error: 'Staff ID and password are required.' });
+        }
+        if (!checkRateLimit(`stafflogin:${staffIdInput}`, 12, 10 * 60 * 1000)) {
+          return sendJson(req, res, 429, { error: 'Too many login attempts.' });
+        }
+        staff = STAFF_ACCOUNTS.find(
+          (s) => s.staffId === staffIdInput && verifyPassword(passcodeInput, s.passwordHash)
+        );
+      }
+
+      if (!staff) {
+        return sendJson(req, res, 401, { error: 'Invalid staff credentials.' });
+      }
+
+      const maxAgeSec = rememberMe ? 7 * 24 * 60 * 60 : 12 * 60 * 60;
+      const token = signSession({
+        id: staff.id,
+        portal: 'staff',
+        staffId: staff.staffId,
+        name: staff.name,
+        role: staff.role,
+        exp: Date.now() + maxAgeSec * 1000,
+      });
+
+      const cookieAttrs = [
+        `${STAFF_SESSION_COOKIE}=${encodeURIComponent(token)}`,
+        'HttpOnly',
+        'Path=/',
+        'SameSite=Lax',
+        ...(rememberMe ? [`Max-Age=${maxAgeSec}`] : []),
+      ].join('; ');
+
+      return sendJson(
+        req,
+        res,
+        200,
+        {
+          id: staff.id,
+          staffId: staff.staffId,
+          name: staff.name,
+          role: staff.role,
+          department: staff.department,
+          badgeId: staff.badgeId,
+        },
+        { 'Set-Cookie': cookieAttrs }
+      );
+    }
+
+    if (req.method === 'POST' && pathname === '/api/staff/auth/logout') {
+      const token = getStaffSessionToken(req);
+      if (token) revokedSessionTokens.add(token);
+      return sendJson(
+        req,
+        res,
+        200,
+        { ok: true },
+        {
+          'Set-Cookie': `${STAFF_SESSION_COOKIE}=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0`,
+        }
+      );
+    }
+
+    if (req.method === 'GET' && pathname === '/api/staff/auth/me') {
+      if (!staffSessionUser) return sendJson(req, res, 401, { error: 'Unauthorized' });
+      return sendJson(req, res, 200, staffSessionUser);
+    }
+
+    // Staff Evidence Verification & Operations Endpoints (Authenticated staff access + role enforcement)
+    if (req.method === 'GET' && pathname === '/api/staff/reports') {
+      if (!staffSessionUser) return sendJson(req, res, 401, { error: 'Unauthorized' });
+      const items = (db.reports || [])
+        .filter((r) => isReportAllowedForStaffRole(r, staffSessionUser.role))
+        .map((r) => ({
+          id: r.id,
+          referenceId: r.referenceId,
+          category: r.category,
+          damageCategory: r.damageCategory,
+          title: r.title,
+          description: r.description,
+          status: r.status,
+          severity: r.severity || null,
+          locationLabel: r.locationLabel,
+          latitude: typeof r.latitude === 'number' ? r.latitude : null,
+          longitude: typeof r.longitude === 'number' ? r.longitude : null,
+          assignedDepartment: r.assignedDepartment,
+          departmentCode: r.departmentCode,
+          submittedAt: r.submittedAt,
+          lastUpdatedAt:
+            r.evidenceVerification?.staffDecision?.timestamp ||
+            r.evidenceVerification?.workflowUpdate?.timestamp ||
+            r.submittedAt,
+          photoCount: Array.isArray(r.evidence) ? r.evidence.length : 0,
+          assessmentResult: r.evidenceVerification?.assessment?.result || null,
+          gpsStatus: r.evidenceVerification?.locationComparison?.status || null,
+          possibleDuplicate: Boolean(r.evidenceVerification?.duplicateInfo?.isDuplicate),
+          aiSignalAvailable: Boolean(
+            r.evidenceVerification?.aiAnalysis?.available ||
+              (r.evidenceVerification?.aiAuthenticity &&
+                r.evidenceVerification.aiAuthenticity.status !== 'unavailable')
+          ),
+          staffDecision: r.evidenceVerification?.staffDecision || null,
+          workflowUpdate: r.evidenceVerification?.workflowUpdate || null,
+          damageAssessment: r.evidenceVerification?.damageAssessment || null,
+          missingPersonMasked:
+            r.missingPersonDetails?.fullName || r.fullName
+              ? maskNameForStaff(r.missingPersonDetails?.fullName || r.fullName)
+              : null,
+        }));
+      return sendJson(req, res, 200, items);
+    }
+
+    if (
+      req.method === 'POST' &&
+      pathname.startsWith('/api/staff/reports/') &&
+      pathname.endsWith('/workflow-update')
+    ) {
+      if (!staffSessionUser) return sendJson(req, res, 401, { error: 'Unauthorized' });
+      const id = decodeURIComponent(
+        pathname.replace('/api/staff/reports/', '').replace('/workflow-update', '')
+      );
+      const report = (db.reports || []).find((r) => r.id === id || r.referenceId === id);
+      if (!report) return sendJson(req, res, 404, { error: 'Not found' });
+      if (!isReportAllowedForStaffRole(report, staffSessionUser.role)) {
+        return sendJson(req, res, 403, { error: 'Forbidden for current staff role' });
+      }
+
+      const body = await readJsonBody(req);
+      const note = String(body.note || '').trim();
+      if (!note) {
+        return sendJson(req, res, 400, { error: 'A staff note is required.' });
+      }
+
+      const workflowType = String(body.workflowType || 'status_update').trim();
+
+      const allowedStatuses = [
+        'submitted',
+        'received',
+        'under_review',
+        'info_required',
+        'field_verification_required',
+        'verified',
+        'action_taken',
+        'resolved',
+      ];
+      const requestedStatus = String(body.status || report.status || 'under_review').trim();
+      if (!allowedStatuses.includes(requestedStatus)) {
+        return sendJson(req, res, 400, { error: 'Invalid status value.' });
+      }
+
+      const now = new Date().toISOString();
+      const previousStatus = report.status;
+      report.status = requestedStatus;
+
+      if (!report.evidenceVerification) {
+        report.evidenceVerification = {
+          verificationHistory: [],
+          staffDecision: null,
+        };
+      }
+
+      const updateRecord = {
+        workflowType,
+        outcome: body.outcome ? String(body.outcome).trim() : undefined,
+        damageCategory: body.damageCategory ? String(body.damageCategory).trim() : undefined,
+        observedCondition: body.observedCondition ? String(body.observedCondition).trim() : undefined,
+        fieldVerificationNeeded:
+          typeof body.fieldVerificationNeeded === 'boolean'
+            ? body.fieldVerificationNeeded
+            : undefined,
+        visitDateTime: body.visitDateTime ? String(body.visitDateTime).trim() : undefined,
+        followUpRecommendation: body.followUpRecommendation
+          ? String(body.followUpRecommendation).trim()
+          : undefined,
+        note,
+        previousStatus,
+        newStatus: requestedStatus,
+        reviewerId: staffSessionUser.id,
+        reviewerName: staffSessionUser.name,
+        reviewerRole: staffSessionUser.role,
+        timestamp: now,
+      };
+
+      report.evidenceVerification.workflowUpdate = updateRecord;
+      if (workflowType === 'damage_assessment') {
+        report.evidenceVerification.damageAssessment = updateRecord;
+      }
+      report.evidenceVerification.verificationHistory = [
+        ...(report.evidenceVerification.verificationHistory || []),
+        {
+          actor: `${staffSessionUser.name} (${staffSessionUser.role})`,
+          action: `${workflowType}: ${previousStatus} -> ${requestedStatus}`,
+          result: updateRecord.outcome || updateRecord.observedCondition,
+          note,
+          timestamp: now,
+        },
+      ];
+
+      report.updatedAt = now;
+      report.timeline = [
+        ...(report.timeline || []),
+        {
+          status: requestedStatus,
+          timestamp: now,
+          explanation: `${workflowType.replace(/_/g, ' ')} update by ${staffSessionUser.name}: ${note}`,
+        },
+      ];
+
+      saveDb(db);
+      return sendJson(req, res, 200, sanitizeReportForStaffRole(report, staffSessionUser.role));
+    }
+
+    if (req.method === 'GET' && pathname.startsWith('/api/staff/reports/')) {
+      if (!staffSessionUser) return sendJson(req, res, 401, { error: 'Unauthorized' });
+      const id = decodeURIComponent(pathname.replace('/api/staff/reports/', ''));
+      const report = (db.reports || []).find((r) => r.id === id || r.referenceId === id);
+      if (!report) return sendJson(req, res, 404, { error: 'Not found' });
+      if (!isReportAllowedForStaffRole(report, staffSessionUser.role)) {
+        return sendJson(req, res, 403, { error: 'Forbidden for current staff role' });
+      }
+      return sendJson(req, res, 200, sanitizeReportForStaffRole(report, staffSessionUser.role));
+    }
+
+    if (req.method === 'GET' && pathname.startsWith('/api/staff/evidence-image/')) {
+      if (!staffSessionUser) return sendJson(req, res, 401, { error: 'Unauthorized' });
+      const rest = pathname.replace('/api/staff/evidence-image/', '');
+      const [reportIdRaw, fileNameRaw] = rest.split('/');
+      const reportId = decodeURIComponent(reportIdRaw || '');
+      const fileName = path.basename(decodeURIComponent(fileNameRaw || ''));
+      const report = (db.reports || []).find((r) => r.id === reportId || r.referenceId === reportId);
+      if (!report) return sendJson(req, res, 404, { error: 'Report not found' });
+      if (!isReportAllowedForStaffRole(report, staffSessionUser.role)) {
+        return sendJson(req, res, 403, { error: 'Forbidden for current staff role' });
+      }
+      const ev = (report.evidence || []).find((e) => e.fileName === fileName);
+      if (!ev) return sendJson(req, res, 404, { error: 'Evidence file not found' });
+
+      const baseDir =
+        ev.storageDir === 'damage'
+          ? DAMAGE_UPLOADS_DIR
+          : ev.storageDir === 'missing-persons'
+            ? MISSING_UPLOADS_DIR
+            : EMERGENCY_UPLOADS_DIR;
+      const fullPath = path.join(baseDir, fileName);
+      if (!fs.existsSync(fullPath)) return sendJson(req, res, 404, { error: 'File missing on disk' });
+      res.writeHead(200, {
+        'Content-Type': ev.mimeType || 'image/jpeg',
+        'X-Content-Type-Options': 'nosniff',
+        'Cache-Control': 'private, max-age=300',
+      });
+      return fs.createReadStream(fullPath).pipe(res);
+    }
+
+    if (req.method === 'POST' && pathname.startsWith('/api/staff/reports/') && pathname.endsWith('/decision')) {
+      if (!staffSessionUser) return sendJson(req, res, 401, { error: 'Unauthorized' });
+      const id = decodeURIComponent(
+        pathname.replace('/api/staff/reports/', '').replace('/decision', '')
+      );
+      const report = (db.reports || []).find((r) => r.id === id || r.referenceId === id);
+      if (!report) return sendJson(req, res, 404, { error: 'Not found' });
+      if (!isReportAllowedForStaffRole(report, staffSessionUser.role)) {
+        return sendJson(req, res, 403, { error: 'Forbidden for current staff role' });
+      }
+      const body = await readJsonBody(req);
+      const allowedDecisions = [
+        'mark_reviewed',
+        'evidence_consistent',
+        'request_more_info',
+        'flag_further_review',
+      ];
+      if (!allowedDecisions.includes(body.decision)) {
+        return sendJson(req, res, 400, { error: 'Invalid decision' });
+      }
+
+      const now = new Date().toISOString();
+      const decisionRecord = {
+        decision: body.decision,
+        note: String(body.note || '').trim() || undefined,
+        reviewerId: staffSessionUser.id,
+        reviewerName: staffSessionUser.name || 'Staff Reviewer',
+        timestamp: now,
+      };
+
+      if (!report.evidenceVerification) {
+        report.evidenceVerification = {
+          verificationHistory: [],
+          staffDecision: null,
+        };
+      }
+      report.evidenceVerification.staffDecision = decisionRecord;
+      report.evidenceVerification.verificationHistory = [
+        ...(report.evidenceVerification.verificationHistory || []),
+        {
+          actor: staffSessionUser.name || staffSessionUser.id,
+          action: body.decision,
+          note: decisionRecord.note,
+          timestamp: now,
+        },
+      ];
+
+      if (body.decision === 'request_more_info') {
+        report.status = 'info_required';
+      } else if (body.decision === 'evidence_consistent' || body.decision === 'mark_reviewed') {
+        if (report.status === 'received' || report.status === 'submitted') {
+          report.status = 'under_review';
+        }
+      }
+      report.updatedAt = now;
+      report.timeline = [
+        ...(report.timeline || []),
+        {
+          status: report.status,
+          timestamp: now,
+          explanation: `Staff decision (${body.decision.replace(/_/g, ' ')}) by ${decisionRecord.reviewerName}${decisionRecord.note ? `: ${decisionRecord.note}` : ''}.`,
+        },
+      ];
+      saveDb(db);
+      return sendJson(req, res, 200, sanitizeReportForStaffRole(report, staffSessionUser.role));
+    }
+
+    // Verified Assistance Contacts Directory (Guest Mode, no form)
+    if (req.method === 'GET' && pathname === '/api/citizen/assistance-contacts') {
+      if (process.env.ASSISTANCE_CONTACTS_JSON) {
+        try {
+          return sendJson(req, res, 200, JSON.parse(process.env.ASSISTANCE_CONTACTS_JSON));
+        } catch {
+          return sendJson(req, res, 200, []);
+        }
+      }
+      return sendJson(req, res, 200, db.assistanceContacts || []);
+    }
+
+    // AI Sahayata Chat
+    if (req.method === 'POST' && pathname === '/api/citizen/ai-sahayata') {
+      const body = await readJsonBody(req);
+      const message = String(body.message || '').trim();
+      const language = body.language === 'or' ? 'or' : 'en';
+      const history = Array.isArray(body.history) ? body.history : [];
+
+      if (!message) {
+        return sendJson(req, res, 400, { error: 'Message is required' });
+      }
+
+      const aiResp = await generateAiSahayataReply({
+        message,
+        language,
+        history,
+        shelters: db.shelters,
+        alerts: db.alerts,
+      });
+      return sendJson(req, res, 200, aiResp);
+    }
+
+    // Assistance Requests
+    if (req.method === 'POST' && pathname === '/api/citizen/assistance-requests') {
+      const body = await readJsonBody(req);
+      const now = new Date().toISOString();
+      const referenceId = makeRef('AST');
+      const report = {
+        id: `rep-${Date.now()}`,
+        ownerId: sessionUser?.id || 'guest',
+        clientRequestId: clientRequestId || undefined,
+        referenceId,
+        category: 'assistance',
+        title: `Assistance Request (${(body.categories || []).join(', ') || 'General'})`,
+        description: body.description || 'Citizen assistance request',
+        submittedAt: now,
+        updatedAt: now,
+        status: 'received',
+        locationLabel: body.location?.locality || 'Odisha',
+        latitude: body.location?.latitude,
+        longitude: body.location?.longitude,
+        assignedDepartment: 'District Emergency Operations Centre (DEOC)',
+        departmentCode: 'DEPT-DEOC',
+        timeline: [
+          {
+            status: 'received',
+            timestamp: now,
+            explanation: 'Assistance request logged with District Emergency Operations Centre (DEOC).',
+          },
+        ],
+      };
+      db.reports.unshift(report);
+      saveDb(db);
+      return sendJson(req, res, 201, { referenceId, submittedAt: now, status: 'received' });
+    }
+
+    // Missing Person Reporting (Auth required)
+    if (req.method === 'POST' && pathname === '/api/citizen/missing-persons') {
+      if (!sessionUser) return sendJson(req, res, 401, { error: 'Unauthorized' });
+      const buf = await readBodyBuffer(req);
+      const { fields, files } = parseMultipart(buf, req.headers['content-type']);
+
+      const clientRequestId = String(fields.clientRequestId || '').trim();
+      if (clientRequestId) {
+        const existing = db.reports.find(
+          (r) =>
+            r.category === 'missing_person' &&
+            r.ownerId === sessionUser.id &&
+            r.clientRequestId === clientRequestId
+        );
+        if (existing) {
+          return sendJson(req, res, 200, {
+            referenceId: existing.referenceId,
+            submittedAt: existing.submittedAt,
+            status: existing.status,
+            deduplicated: true,
+          });
+        }
+      }
+
+      const fullName = String(fields.fullName || '').trim();
+      const reporterName = String(fields.reporterName || '').trim();
+      const reporterContact = String(fields.reporterContact || '').trim();
+      if (!fullName || !reporterName || !reporterContact) {
+        return sendJson(req, res, 400, {
+          error: 'Missing person full name, reporter name, and contact number are required.',
+        });
+      }
+
+      let lastKnownLocation = null;
+      try {
+        if (fields.lastKnownLocation) {
+          lastKnownLocation = JSON.parse(fields.lastKnownLocation);
+        }
+      } catch {
+        // Ignore malformed JSON
+      }
+
+      const now = new Date().toISOString();
+      const referenceId = makeRef('MP');
+      const evidence = [];
+
+      if (files && files.length > 0) {
+        const photo = files[0];
+        if (photo.buffer.length > 5 * 1024 * 1024) {
+          return sendJson(req, res, 400, { error: 'Photo exceeds 5 MB limit.' });
+        }
+        const ext = detectSafeImageExt(photo.buffer);
+        if (!ext) {
+          return sendJson(req, res, 400, { error: 'Unsupported or invalid image file.' });
+        }
+        fs.mkdirSync(MISSING_UPLOADS_DIR, { recursive: true });
+        const safeName = `${referenceId}-photo-1.${ext}`;
+        fs.writeFileSync(path.join(MISSING_UPLOADS_DIR, safeName), photo.buffer);
+        evidence.push({
+          fileName: safeName,
+          mimeType: photo.mimeType,
+          sizeBytes: photo.buffer.length,
+          uploadedAt: now,
+          storageDir: 'missing-persons',
+        });
+      }
+
+      const locationLabel =
+        lastKnownLocation?.locality || fields.lastKnownLocality || fields.shelterLocation || 'Odisha';
+
+      const report = {
+        id: `rep-${Date.now()}`,
+        ownerId: sessionUser.id,
+        clientRequestId: clientRequestId || undefined,
+        referenceId,
+        category: 'missing_person',
+        fullName,
+        title: `Missing Person — ${fullName}`,
+        description: fields.identifyingDescription || fields.circumstances || 'Missing person report',
+        submittedAt: now,
+        updatedAt: now,
+        status: 'under_review',
+        locationLabel,
+        latitude: typeof lastKnownLocation?.latitude === 'number' ? lastKnownLocation.latitude : undefined,
+        longitude: typeof lastKnownLocation?.longitude === 'number' ? lastKnownLocation.longitude : undefined,
+        assignedDepartment: 'District Police & Family Reconnection Cell',
+        departmentCode: 'DEPT-POLICE-RECONNECT',
+        evidence,
+        missingPersonDetails: {
+          fullName,
+          approximateAge: fields.approximateAge || undefined,
+          ageUnknown: fields.ageUnknown === 'true',
+          gender: fields.gender || undefined,
+          identifyingDescription: fields.identifyingDescription || undefined,
+          lastKnownDateTime: fields.lastKnownDateTime || undefined,
+          circumstances: fields.circumstances || undefined,
+          shelterLocation: fields.shelterLocation || undefined,
+          reporterName,
+          reporterContact,
+          relationship: fields.relationship || undefined,
+        },
+        timeline: [
+          {
+            status: 'under_review',
+            timestamp: now,
+            explanation: 'Private missing-person report securely routed to Family Reconnection Cell.',
+          },
+        ],
+      };
+      db.reports.unshift(report);
+      saveDb(db);
+      return sendJson(req, res, 201, { referenceId, submittedAt: now, status: 'under_review' });
+    }
+
+    // My Reports (Strictly scoped by sessionUser.id)
+    if (req.method === 'GET' && (pathname === '/api/citizen/reports' || pathname === '/api/citizen/my-reports')) {
+      if (!sessionUser) return sendJson(req, res, 401, { error: 'Unauthorized' });
+      const mine = db.reports.filter((r) => r.ownerId === sessionUser.id);
+      return sendJson(req, res, 200, mine);
+    }
+
+    if (req.method === 'GET' && pathname === '/api/citizen/missing-persons/my') {
+      if (!sessionUser) return sendJson(req, res, 401, { error: 'Unauthorized' });
+      return sendJson(
+        req,
+        res,
+        200,
+        db.reports.filter((r) => r.ownerId === sessionUser.id && r.category === 'missing_person')
+      );
+    }
+
+    const reportDetailMatch = pathname.match(/^\/api\/citizen\/reports\/([^/]+)$/);
+    if (req.method === 'GET' && reportDetailMatch) {
+      if (!sessionUser) return sendJson(req, res, 401, { error: 'Unauthorized' });
+      const id = decodeURIComponent(reportDetailMatch[1]);
+      const found = db.reports.find((r) => r.id === id || r.referenceId === id);
+      if (!found) return sendJson(req, res, 404, { error: 'Not found' });
+      if (found.ownerId !== sessionUser.id) return sendJson(req, res, 403, { error: 'Forbidden' });
+      return sendJson(req, res, 200, found);
+    }
+
+    const addInfoMatch = pathname.match(/^\/api\/citizen\/reports\/([^/]+)\/additional-info$/);
+    if (req.method === 'POST' && addInfoMatch) {
+      if (!sessionUser) return sendJson(req, res, 401, { error: 'Unauthorized' });
+      const id = decodeURIComponent(addInfoMatch[1]);
+      const found = db.reports.find((r) => r.id === id || r.referenceId === id);
+      if (!found) return sendJson(req, res, 404, { error: 'Not found' });
+      if (found.ownerId !== sessionUser.id) return sendJson(req, res, 403, { error: 'Forbidden' });
+      if (found.locked) return sendJson(req, res, 423, { error: 'Locked' });
+
+      const buf = await readBodyBuffer(req);
+      const { fields } = parseMultipart(buf, req.headers['content-type']);
+      const now = new Date().toISOString();
+      found.timeline = found.timeline || [];
+      found.timeline.push({
+        status: 'under_review',
+        timestamp: now,
+        explanation: `Citizen added info: ${fields.details || 'Additional details submitted'}`,
+      });
+      found.status = 'under_review';
+      found.updatedAt = now;
+      saveDb(db);
+      return sendJson(req, res, 200, { ok: true });
+    }
+
+    // Citizen Profile
+    if (req.method === 'GET' && pathname === '/api/citizen/locations/odisha') {
+      return sendJson(req, res, 200, PROTOTYPE_ODISHA_LOCATIONS);
+    }
+
+    if (req.method === 'GET' && pathname === '/api/citizen/profile') {
+      if (!sessionUser) return sendJson(req, res, 401, { error: 'Unauthorized' });
+      const user = db.users.find((u) => u.id === sessionUser.id);
+      if (!user) return sendJson(req, res, 404, { error: 'Not found' });
+      return sendJson(req, res, 200, {
+        fullName: user.name,
+        phone: user.phone,
+        email: user.email || '',
+        district: user.district || '',
+        block: user.block || '',
+        gramPanchayat: user.gramPanchayat || '',
+        village: user.village || '',
+        preferredLanguage: user.preferredLanguage || 'en',
+        verified: Boolean(user.verified),
+        aadhaarVerified: Boolean(user.aadhaarVerified),
+        aadhaarVerificationMode: user.aadhaarVerificationMode,
+        aadhaarLast4: user.aadhaarLast4,
+        aadhaarVerifiedAt: user.aadhaarVerifiedAt,
+        createdAt: user.createdAt,
+      });
+    }
+
+    if (req.method === 'PUT' && pathname === '/api/citizen/profile') {
+      if (!sessionUser) return sendJson(req, res, 401, { error: 'Unauthorized' });
+      const body = await readJsonBody(req);
+      const user = db.users.find((u) => u.id === sessionUser.id);
+      if (!user) return sendJson(req, res, 404, { error: 'Not found' });
+      if (!body.fullName || !String(body.fullName).trim()) {
+        return sendJson(req, res, 400, { error: 'Full name is required' });
+      }
+      user.name = String(body.fullName).trim();
+      user.email = body.email !== undefined ? String(body.email).trim() : user.email;
+      user.district = body.district !== undefined ? String(body.district).trim() : user.district;
+      user.block = body.block !== undefined ? String(body.block).trim() : user.block;
+      user.gramPanchayat =
+        body.gramPanchayat !== undefined ? String(body.gramPanchayat).trim() : user.gramPanchayat;
+      user.village = body.village !== undefined ? String(body.village).trim() : user.village;
+      user.preferredLanguage = body.preferredLanguage || user.preferredLanguage;
+      saveDb(db);
+      return sendJson(req, res, 200, { ok: true });
+    }
+
+    // Mock Aadhaar Verification (Hackathon Prototype: hashed test OTP, never stores full Aadhaar or plaintext OTP)
+    if (req.method === 'POST' && pathname === '/api/citizen/aadhaar/mock-request-otp') {
+      if (!sessionUser) return sendJson(req, res, 401, { error: 'Unauthorized' });
+      if (!checkRateLimit(`req:${sessionUser.id}`, 5, 10 * 60 * 1000)) {
+        return sendJson(req, res, 429, { error: 'Too many OTP requests. Please wait.' });
+      }
+      const body = await readJsonBody(req);
+      const last4 = String(body.last4 || '').trim();
+      if (!/^\d{4}$/.test(last4)) {
+        return sendJson(req, res, 400, { error: 'Valid last 4 digits required' });
+      }
+      const testOtp = '123456';
+      const otpHash = crypto.createHmac('sha256', SESSION_SECRET).update(testOtp).digest('hex');
+      mockAadhaarOtpStore.set(sessionUser.id, {
+        last4,
+        otpHash,
+        attempts: 0,
+        expiresAt: Date.now() + 5 * 60 * 1000,
+      });
+      return sendJson(req, res, 200, {
+        ok: true,
+        mode: 'MOCK_PROTOTYPE',
+        maskedAadhaar: `XXXX-XXXX-${last4}`,
+        testOtpHint: testOtp,
+      });
+    }
+
+    if (req.method === 'POST' && pathname === '/api/citizen/aadhaar/mock-verify-otp') {
+      if (!sessionUser) return sendJson(req, res, 401, { error: 'Unauthorized' });
+      if (!checkRateLimit(`ver:${sessionUser.id}`, 8, 10 * 60 * 1000)) {
+        return sendJson(req, res, 429, { error: 'Too many verification attempts.' });
+      }
+      const record = mockAadhaarOtpStore.get(sessionUser.id);
+      if (!record || Date.now() > record.expiresAt) {
+        return sendJson(req, res, 400, { error: 'OTP expired or not requested' });
+      }
+      if (record.attempts >= 5) {
+        mockAadhaarOtpStore.delete(sessionUser.id);
+        return sendJson(req, res, 429, { error: 'Maximum OTP attempts exceeded' });
+      }
+      const body = await readJsonBody(req);
+      const otp = String(body.otp || '').trim();
+      if (!/^\d{6}$/.test(otp)) {
+        record.attempts += 1;
+        return sendJson(req, res, 400, { error: 'Invalid 6-digit OTP' });
+      }
+      const inputHash = crypto.createHmac('sha256', SESSION_SECRET).update(otp).digest('hex');
+      if (inputHash !== record.otpHash) {
+        record.attempts += 1;
+        return sendJson(req, res, 400, { error: 'Incorrect test OTP' });
+      }
+      mockAadhaarOtpStore.delete(sessionUser.id);
+      const user = db.users.find((u) => u.id === sessionUser.id);
+      if (!user) return sendJson(req, res, 404, { error: 'Not found' });
+      const verifiedAt = new Date().toISOString();
+      user.aadhaarVerified = true;
+      user.aadhaarVerificationMode = 'MOCK_PROTOTYPE';
+      user.aadhaarLast4 = record.last4;
+      user.aadhaarVerifiedAt = verifiedAt;
+      saveDb(db);
+      return sendJson(req, res, 200, {
+        ok: true,
+        aadhaarVerified: true,
+        aadhaarLast4: record.last4,
+        aadhaarVerifiedAt: verifiedAt,
+      });
+    }
+
+    // Volunteer endpoints
+    if (req.method === 'GET' && pathname === '/api/citizen/volunteer/opportunities') {
+      return sendJson(req, res, 200, db.volunteerOpportunities);
+    }
+    if (req.method === 'GET' && pathname === '/api/citizen/volunteer/profile') {
+      if (!sessionUser) return sendJson(req, res, 401, { error: 'Unauthorized' });
+      return sendJson(req, res, 200, db.volunteerProfiles[sessionUser.id] || null);
+    }
+    if (req.method === 'POST' && pathname === '/api/citizen/volunteer/register') {
+      if (!sessionUser) return sendJson(req, res, 401, { error: 'Unauthorized' });
+      const body = await readJsonBody(req);
+      db.volunteerProfiles[sessionUser.id] = {
+        ...body,
+        userId: sessionUser.id,
+        status: 'registered',
+        registeredAt: new Date().toISOString(),
+      };
+      saveDb(db);
+      return sendJson(req, res, 201, { ok: true });
+    }
+    if (req.method === 'GET' && pathname === '/api/citizen/volunteer/interests/my') {
+      if (!sessionUser) return sendJson(req, res, 401, { error: 'Unauthorized' });
+      return sendJson(
+        req,
+        res,
+        200,
+        db.volunteerInterests.filter((i) => i.userId === sessionUser.id)
+      );
+    }
+    const volIntMatch = pathname.match(/^\/api\/citizen\/volunteer\/opportunities\/([^/]+)\/interest$/);
+    if (req.method === 'POST' && volIntMatch) {
+      if (!sessionUser) return sendJson(req, res, 401, { error: 'Unauthorized' });
+      const item = {
+        id: `int-${Date.now()}`,
+        userId: sessionUser.id,
+        opportunityId: decodeURIComponent(volIntMatch[1]),
+        status: 'submitted',
+        submittedAt: new Date().toISOString(),
+      };
+      db.volunteerInterests.push(item);
+      saveDb(db);
+      return sendJson(req, res, 201, item);
+    }
+    const volDelMatch = pathname.match(/^\/api\/citizen\/volunteer\/interests\/([^/]+)$/);
+    if (req.method === 'DELETE' && volDelMatch) {
+      if (!sessionUser) return sendJson(req, res, 401, { error: 'Unauthorized' });
+      const id = decodeURIComponent(volDelMatch[1]);
+      db.volunteerInterests = db.volunteerInterests.filter(
+        (i) => !(i.id === id && i.userId === sessionUser.id)
+      );
+      saveDb(db);
+      return sendJson(req, res, 200, { ok: true });
+    }
+
+    // Relief endpoints
+    if (req.method === 'GET' && pathname === '/api/citizen/relief/programs') {
+      return sendJson(req, res, 200, db.reliefPrograms);
+    }
+    if (req.method === 'GET' && pathname === '/api/citizen/relief/applications/my') {
+      if (!sessionUser) return sendJson(req, res, 401, { error: 'Unauthorized' });
+      return sendJson(
+        req,
+        res,
+        200,
+        db.reliefApplications.filter((a) => a.ownerId === sessionUser.id)
+      );
+    }
+    if (req.method === 'POST' && pathname === '/api/citizen/relief/applications') {
+      if (!sessionUser) return sendJson(req, res, 401, { error: 'Unauthorized' });
+      const buf = await readBodyBuffer(req);
+      const { fields } = parseMultipart(buf, req.headers['content-type']);
+      const now = new Date().toISOString();
+      const referenceId = makeRef('RLF');
+      const app = {
+        id: `rel-${Date.now()}`,
+        ownerId: sessionUser.id,
+        referenceId,
+        programId: fields.programId || 'relief-house-damage',
+        programTitle: fields.programTitle || 'Disaster Relief Application',
+        applicantName: fields.applicantName || sessionUser.name,
+        status: 'submitted',
+        submittedAt: now,
+        updatedAt: now,
+      };
+      db.reliefApplications.unshift(app);
+      db.reports.unshift({
+        id: app.id,
+        ownerId: sessionUser.id,
+        referenceId,
+        category: 'relief',
+        title: app.programTitle,
+        description: fields.damageSummary || 'Relief assistance application',
+        submittedAt: now,
+        updatedAt: now,
+        status: 'submitted',
+        assignedDepartment: 'District Revenue & Relief Disbursement Cell',
+        departmentCode: 'DEPT-RELIEF',
+        timeline: [{ status: 'submitted', timestamp: now, explanation: 'Relief application submitted.' }],
+      });
+      saveDb(db);
+      return sendJson(req, res, 201, { referenceId, submittedAt: now, status: 'submitted' });
+    }
+    const relDetailMatch = pathname.match(/^\/api\/citizen\/relief\/applications\/([^/]+)$/);
+    if (req.method === 'GET' && relDetailMatch) {
+      if (!sessionUser) return sendJson(req, res, 401, { error: 'Unauthorized' });
+      const id = decodeURIComponent(relDetailMatch[1]);
+      const found = db.reliefApplications.find((a) => a.id === id || a.referenceId === id);
+      if (!found) return sendJson(req, res, 404, { error: 'Not found' });
+      if (found.ownerId !== sessionUser.id) return sendJson(req, res, 403, { error: 'Forbidden' });
+      return sendJson(req, res, 200, found);
+    }
+
+    return sendJson(req, res, 404, { error: 'Endpoint not found' });
+  } catch (err) {
+    const statusCode =
+      err && typeof err === 'object' && 'statusCode' in err && typeof err.statusCode === 'number'
+        ? err.statusCode
+        : 500;
+    const message =
+      statusCode === 400 || statusCode === 413
+        ? err.message
+        : 'Internal server error';
+    return sendJson(req, res, statusCode, { error: message });
+  }
+});
+
+server.listen(PORT, '127.0.0.1', () => {
+  console.log(`Odisha Disaster Connect Backend listening on http://127.0.0.1:${PORT}`);
+});

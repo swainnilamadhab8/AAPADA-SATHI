@@ -1,0 +1,194 @@
+import { useCallback, useEffect, useState } from 'react';
+import {
+  Building2,
+  HeartPulse,
+  Info,
+  LifeBuoy,
+  PhoneCall,
+  RefreshCw,
+  ShieldAlert,
+  Utensils,
+} from 'lucide-react';
+import { AppShell } from '../components/layout';
+import { Button, Card, LoadingState, StatusBadge } from '../components/ui';
+import { useLanguage } from '../i18n/LanguageContext';
+import {
+  fetchVerifiedAssistanceContacts,
+  type AssistanceCategory,
+  type VerifiedAssistanceContact,
+} from '../services/assistanceService';
+
+export function NeedAssistancePage() {
+  const { language, t } = useLanguage();
+
+  const [selectedCategory, setSelectedCategory] = useState<AssistanceCategory | null>(null);
+  const [contacts, setContacts] = useState<VerifiedAssistanceContact[]>([]);
+  const [backendConnected, setBackendConnected] = useState(false);
+  const [loading, setLoading] = useState(true);
+
+  const loadDirectory = useCallback(async () => {
+    setLoading(true);
+    const res = await fetchVerifiedAssistanceContacts();
+    setBackendConnected(res.backendConnected);
+    setContacts(res.contacts);
+    setLoading(false);
+  }, []);
+
+  useEffect(() => {
+    void loadDirectory();
+  }, [loadDirectory]);
+
+  const categories: {
+    id: AssistanceCategory;
+    title: string;
+    desc: string;
+    icon: typeof LifeBuoy;
+  }[] = [
+    {
+      id: 'rescue',
+      title: t.assistanceDirectory.catRescueTitle,
+      desc: t.assistanceDirectory.catRescueDesc,
+      icon: LifeBuoy,
+    },
+    {
+      id: 'medical',
+      title: t.assistanceDirectory.catMedicalTitle,
+      desc: t.assistanceDirectory.catMedicalDesc,
+      icon: HeartPulse,
+    },
+    {
+      id: 'food_water',
+      title: t.assistanceDirectory.catFoodWaterTitle,
+      desc: t.assistanceDirectory.catFoodWaterDesc,
+      icon: Utensils,
+    },
+    {
+      id: 'shelter',
+      title: t.assistanceDirectory.catShelterTitle,
+      desc: t.assistanceDirectory.catShelterDesc,
+      icon: Building2,
+    },
+    {
+      id: 'other',
+      title: t.assistanceDirectory.catOtherTitle,
+      desc: t.assistanceDirectory.catOtherDesc,
+      icon: ShieldAlert,
+    },
+  ];
+
+  const activeCategoryMeta = categories.find((c) => c.id === selectedCategory) || null;
+  const activeContact = selectedCategory
+    ? contacts.find((c) => c.category === selectedCategory) || null
+    : null;
+
+  return (
+    <AppShell title={t.assistanceDirectory.pageTitle} showBack>
+      <div className="space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <StatusBadge label={t.assistanceDirectory.guestBadge} tone="info" />
+          <Button
+            variant="ghost"
+            loading={loading}
+            leftIcon={<RefreshCw className="h-4 w-4" aria-hidden="true" />}
+            onClick={() => void loadDirectory()}
+          >
+            {t.assistanceDirectory.refreshBtn}
+          </Button>
+        </div>
+        <p className="text-sm text-slate-600 leading-relaxed">{t.assistanceDirectory.subtitle}</p>
+      </div>
+
+      {loading ? (
+        <LoadingState />
+      ) : (
+        <div className="space-y-3">
+          {categories.map((cat) => {
+            const Icon = cat.icon;
+            const isSelected = selectedCategory === cat.id;
+            return (
+              <button
+                key={cat.id}
+                type="button"
+                onClick={() => setSelectedCategory(cat.id)}
+                className={[
+                  'w-full rounded-2xl border p-4 text-left transition-colors flex items-start gap-3.5',
+                  isSelected
+                    ? 'bg-royal-50/70 border-royal-600 shadow-sm'
+                    : 'bg-white border-slate-200 shadow-card hover:border-royal-600',
+                ].join(' ')}
+              >
+                <div
+                  className={[
+                    'h-11 w-11 rounded-xl flex items-center justify-center shrink-0',
+                    isSelected ? 'bg-royal-600 text-white' : 'bg-slate-100 text-navy-900',
+                  ].join(' ')}
+                >
+                  <Icon className="h-6 w-6" aria-hidden="true" />
+                </div>
+                <div className="min-w-0 space-y-1">
+                  <h2 className="text-base font-bold text-navy-900">{cat.title}</h2>
+                  <p className="text-xs text-slate-600 leading-relaxed">{cat.desc}</p>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {activeCategoryMeta && !loading && (
+        <Card
+          className={
+            activeContact?.phone
+              ? 'border-teal-300 bg-teal-50/40 space-y-3'
+              : 'border-amber-200 bg-amber-50/40 space-y-3'
+          }
+        >
+          {backendConnected && activeContact?.phone ? (
+            <>
+              <div className="space-y-1">
+                <p className="text-xs font-bold uppercase tracking-wider text-teal-800">
+                  {t.assistanceDirectory.verifiedNumberLabel}
+                </p>
+                <p className="text-2xl font-extrabold font-mono text-navy-900">
+                  {activeContact.phone}
+                </p>
+                {(activeContact.departmentName || activeContact.sourceName) && (
+                  <p className="text-xs text-slate-700">
+                    {language === 'or'
+                      ? activeContact.departmentNameOr || activeContact.departmentName
+                      : activeContact.departmentName}
+                    {activeContact.sourceName
+                      ? ` • ${t.assistanceDirectory.sourceLabel}: ${activeContact.sourceName}`
+                      : ''}
+                  </p>
+                )}
+              </div>
+
+              <a
+                href={`tel:${activeContact.phone.replace(/\s+/g, '')}`}
+                className="w-full min-h-12 px-4 py-3 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-bold text-base inline-flex items-center justify-center gap-2 transition-colors"
+              >
+                <PhoneCall className="h-5 w-5" aria-hidden="true" />
+                <span>
+                  {t.assistanceDirectory.tapToCallBtn} ({activeContact.phone})
+                </span>
+              </a>
+            </>
+          ) : (
+            <div className="flex items-start gap-2.5">
+              <Info className="h-5 w-5 text-amber-700 shrink-0 mt-0.5" aria-hidden="true" />
+              <div className="space-y-1">
+                <h3 className="text-sm font-bold text-navy-900">
+                  {t.assistanceDirectory.unavailableTitle}
+                </h3>
+                <p className="text-xs text-slate-700 leading-relaxed">
+                  {t.assistanceDirectory.unavailableDesc}
+                </p>
+              </div>
+            </div>
+          )}
+        </Card>
+      )}
+    </AppShell>
+  );
+}
