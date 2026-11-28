@@ -8,6 +8,12 @@ export function getStaffApiBaseUrl(): string {
     return window.location.origin;
   }
 
+  // Production API requests go through Vercel's same-origin /api rewrite.
+  // This keeps staff session cookies same-site and needs no deployment env var.
+  if (typeof window !== 'undefined' && import.meta.env.PROD) {
+    return window.location.origin;
+  }
+
   const configured = import.meta.env.VITE_API_BASE_URL?.trim();
   if (configured) {
     const normalized = configured.replace(/\/+$/, '');

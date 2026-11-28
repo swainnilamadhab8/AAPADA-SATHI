@@ -35,6 +35,12 @@ const READ_ALERTS_KEY = 'odc_read_alerts';
 const HISTORY_CACHE_KEY = 'odc_alert_history_cache';
 
 export function getApiBaseUrl(): string | null {
+  // Production traffic uses the same-origin /api rewrite configured on Vercel.
+  // This avoids requiring a VITE_API_BASE_URL setting and keeps auth cookies same-site.
+  if (typeof window !== 'undefined' && import.meta.env.PROD) {
+    return window.location.origin;
+  }
+
   const url = import.meta.env.VITE_API_BASE_URL as string | undefined;
   if (!url || !url.trim()) return null;
   const cleaned = url.trim().replace(/\/+$/, '');
