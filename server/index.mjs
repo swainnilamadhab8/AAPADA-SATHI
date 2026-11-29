@@ -9,6 +9,7 @@ import {
   GEMINI_CHAT_MODEL,
   GeminiChatError,
   generateAiSahayataReply,
+  isEmergencyPhotoAccepted,
   resolveDepartment,
   verifyPhotoWithAi,
 } from './aiEngine.mjs';
@@ -284,7 +285,9 @@ const server = http.createServer(async (req, res) => {
         aiMode: process.env.GEMINI_API_KEY?.trim() ? GEMINI_CHAT_MODEL : 'not-configured',
         aiChatConfigured: Boolean(process.env.GEMINI_API_KEY?.trim()),
         aiVisionConfigured: Boolean(process.env.GEMINI_API_KEY?.trim()),
-        aiImageDetectorConfigured: Boolean(process.env.LOCAL_AI_DETECTOR_URL?.trim()),
+        aiImageDetectorConfigured: Boolean(
+          process.env.GEMINI_API_KEY?.trim() || process.env.LOCAL_AI_DETECTOR_URL?.trim()
+        ),
         time: new Date().toISOString(),
       });
     }
@@ -1043,27 +1046,22 @@ const server = http.createServer(async (req, res) => {
           error: 'Unsupported or invalid image file',
         });
       }
-      let reportLocation = null;
-      try {
-        if (fields.location) reportLocation = JSON.parse(fields.location);
-      } catch {
-        // Ignore malformed location
-      }
       const advice = await verifyPhotoWithAi({
         buffer: photo.buffer,
         mimeType: photo.mimeType,
         fileName: photo.fileName,
         category: fields.category || 'other',
-        reportLocation,
+        verifyLocation: false,
         knownHashes: db.photoHashes || {},
       });
+      const { exif: _exif, locationComparison: _locationComparison, ...safeAdvice } = advice;
       return sendJson(req, res, 200, {
-        ...advice,
-        exif: {
-          gpsStatus: advice.exif?.gpsStatus ?? 'GPS_NOT_FOUND',
-          gpsDetected: advice.exif?.gpsDetected ?? false,
-          capturedAt: advice.exif?.capturedAt ?? null,
-          metadataStatus: advice.exif?.metadataStatus ?? 'missing',
+        ...safeAdvice,
+        acceptedForEmergencyReport: isEmergencyPhotoAccepted(advice),
+        checksSummary: {
+          imageQuality: advice.checksSummary?.imageQuality,
+          duplicateDetection: advice.checksSummary?.duplicateDetection,
+          aiGeneratedAnalysis: advice.checksSummary?.aiGeneratedAnalysis,
         },
       });
     }
@@ -1147,11 +1145,40 @@ const server = http.createServer(async (req, res) => {
       const now = new Date().toISOString();
       const referenceId = makeRef('EMG');
 
+      const acceptedPhotos = [];
+      let rejectedPhotoCount = 0;
+      db.photoHashes ||= {};
+      const candidateHashes = { ...(db.photoHashes || {}) };
+      for (const photo of validatedPhotos) {
+        const analysis = await verifyPhotoWithAi({
+          buffer: photo.buffer,
+          mimeType: photo.mimeType,
+          fileName: photo.fileName,
+          category,
+          description,
+          knownHashes: candidateHashes,
+          verifyLocation: false,
+        });
+        if (!isEmergencyPhotoAccepted(analysis)) {
+          rejectedPhotoCount += 1;
+          continue;
+        }
+        acceptedPhotos.push({ ...photo, analysis });
+        if (analysis.hash) {
+          candidateHashes[analysis.hash] = {
+            at: now,
+            referenceId,
+            structuralBins: analysis.structuralBins,
+            sizeBytes: analysis.sizeBytes,
+          };
+        }
+      }
+
       const evidence = [];
       let emergencyAiResult = null;
-      if (validatedPhotos.length > 0) {
+      if (acceptedPhotos.length > 0) {
         fs.mkdirSync(EMERGENCY_UPLOADS_DIR, { recursive: true });
-        validatedPhotos.forEach((p, idx) => {
+        acceptedPhotos.forEach((p, idx) => {
           const safeName = `${referenceId}-photo-${idx + 1}.${p.ext}`;
           fs.writeFileSync(path.join(EMERGENCY_UPLOADS_DIR, safeName), p.buffer);
           evidence.push({
@@ -1161,36 +1188,16 @@ const server = http.createServer(async (req, res) => {
             uploadedAt: now,
             storageDir: 'emergency',
           });
+          if (p.analysis.hash) {
+            db.photoHashes[p.analysis.hash] = candidateHashes[p.analysis.hash];
+          }
         });
 
-        emergencyAiResult = await verifyPhotoWithAi({
-          buffer: validatedPhotos[0].buffer,
-          mimeType: validatedPhotos[0].mimeType,
-          fileName: evidence[0].fileName,
-          category,
-          description,
-          reportLocation: location,
-          knownHashes: db.photoHashes || {},
-        });
-        if (emergencyAiResult.hash) {
-          db.photoHashes[emergencyAiResult.hash] = {
-            at: now,
-            referenceId,
-            structuralBins: emergencyAiResult.structuralBins,
-            sizeBytes: emergencyAiResult.sizeBytes,
-          };
-        }
+        emergencyAiResult = acceptedPhotos[0].analysis;
       }
 
       const emergencyEvidenceVerification = emergencyAiResult
         ? {
-            exif: emergencyAiResult.exif,
-            reportLocation: {
-              locality: location.locality || 'Odisha',
-              latitude: typeof location.latitude === 'number' ? location.latitude : null,
-              longitude: typeof location.longitude === 'number' ? location.longitude : null,
-            },
-            locationComparison: emergencyAiResult.locationComparison,
             aiAnalysis: emergencyAiResult.aiAnalysis,
             aiAuthenticity: emergencyAiResult.aiAuthenticity,
             checksSummary: emergencyAiResult.checksSummary,
@@ -1243,11 +1250,9 @@ const server = http.createServer(async (req, res) => {
         assignedDepartment: dept.name,
         departmentCode: dept.code,
         photoCount: evidence.length,
+        rejectedPhotoCount,
         evidenceSummary: emergencyAiResult
           ? {
-              gpsDetected: emergencyAiResult.exif?.gpsDetected ?? false,
-              gpsStatus: emergencyAiResult.locationComparison?.status ?? 'GPS_UNAVAILABLE',
-              distanceLabel: emergencyAiResult.locationComparison?.distanceLabel ?? null,
               aiAvailable: emergencyAiResult.aiAnalysis?.available ?? false,
               assessmentResult: emergencyAiResult.assessment?.result ?? 'Needs Review',
             }

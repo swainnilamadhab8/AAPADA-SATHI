@@ -1207,6 +1207,11 @@ export const en: TranslationDictionary = {
     duplicateTitle: 'Similar photo found',
     duplicateMsg:
       'This photo may have been submitted previously. Please ensure you are uploading the correct photograph for this incident.',
+    photoCheckUnavailableTitle: 'Photo checks could not be completed',
+    photoCheckUnavailableMsg:
+      'The photo was not kept because all required checks must pass. Try again or choose a clear original photo.',
+    photoRejectedMsg:
+      'This photo was removed because it did not pass every required check. Your emergency report can still be sent without a photo.',
     gpsMismatchTitle: "Photo location doesn't match",
     gpsMismatchMsg:
       'The location recorded in this photo is different from the location selected for your report. Please check your photo and reported location.',
@@ -1278,6 +1283,7 @@ export const en: TranslationDictionary = {
     photoPrivacyNote:
       'Photos are attached privately as evidence to your report and are not shown publicly to other citizens. Unnecessary EXIF metadata is stripped.',
     photosAttachedLabel: 'Photos Attached',
+    rejectedPhotosNotice: '{count} photo(s) did not pass the required checks and were not attached. Your emergency report was still received.',
   },
   assistanceDirectory: {
     pageTitle: 'Emergency Call',

@@ -10,7 +10,6 @@ export type EmergencyCategory =
   | 'fire_hazard'
   | 'other_urgent';
 
-import type { ClientExifResult } from '../utils/exifClient';
 import type { PhotoValidationSummary } from './photoValidationService';
 
 export interface EmergencyPhotoItem {
@@ -19,7 +18,6 @@ export interface EmergencyPhotoItem {
   fileName: string;
   sizeBytes: number;
   previewUrl: string;
-  exif?: ClientExifResult;
   validation?: PhotoValidationSummary;
 }
 
@@ -40,10 +38,8 @@ export type SubmitEmergencyResult =
       assignedDepartment?: string;
       departmentCode?: string;
       photoCount?: number;
+      rejectedPhotoCount?: number;
       evidenceSummary?: {
-        gpsDetected: boolean;
-        gpsStatus: string;
-        distanceLabel: string | null;
         aiAvailable: boolean;
         assessmentResult: string;
       } | null;
@@ -116,6 +112,7 @@ export function submitEmergencyReport(
           assignedDepartment?: string;
           departmentCode?: string;
           photoCount?: number;
+          rejectedPhotoCount?: number;
         };
         return { ok: true, ...data };
       } catch {
@@ -161,6 +158,7 @@ export function submitEmergencyReport(
             assignedDepartment?: string;
             departmentCode?: string;
             photoCount?: number;
+            rejectedPhotoCount?: number;
           };
           resolve({ ok: true, ...data });
         } catch {

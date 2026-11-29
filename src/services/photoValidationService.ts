@@ -18,6 +18,7 @@ export type PhotoWarningReason =
   | 'BLURRY_OR_POOR_QUALITY'
   | 'POSSIBLE_AI_GENERATED'
   | 'POSSIBLE_DUPLICATE'
+  | 'PHOTO_CHECK_UNAVAILABLE'
   | 'GPS_MISMATCH';
 
 export type AiAuthenticityStatus =
@@ -46,8 +47,8 @@ export type VerificationCheckStatus =
   | 'Unavailable';
 
 export interface VerificationChecksSummary {
-  gpsVerification: VerificationCheckStatus;
-  locationMatch: VerificationCheckStatus;
+  gpsVerification?: VerificationCheckStatus;
+  locationMatch?: VerificationCheckStatus;
   imageQuality: VerificationCheckStatus;
   duplicateDetection: VerificationCheckStatus;
   aiGeneratedAnalysis: VerificationCheckStatus;
@@ -63,6 +64,7 @@ export interface PhotoValidationSummary {
   errorReason?: string;
   distanceLabel?: string | null;
   blurVariance?: number;
+  imageHash?: string;
   exif?: ClientExifResult;
 }
 
@@ -79,17 +81,17 @@ export async function validatePhotoWithBackend({
 }): Promise<PhotoValidationSummary> {
   const [quality, clientExif] = await Promise.all([
     assessImageReadabilityAndBlur(file),
-    extractClientPhotoExif(file),
+    mode === 'guest_emergency' ? Promise.resolve(undefined) : extractClientPhotoExif(file),
   ]);
 
   if (!quality.readable) {
     return {
       status: 'ERROR',
       warnings: [],
-      gpsUnavailable: true,
+      gpsUnavailable: false,
       aiUnavailable: false,
       errorReason: 'corrupted',
-      exif: clientExif,
+      ...(clientExif ? { exif: clientExif } : {}),
     };
   }
 
@@ -98,11 +100,12 @@ export async function validatePhotoWithBackend({
     warnings.add('BLURRY_OR_POOR_QUALITY');
   }
 
-  let gpsUnavailable = !clientExif.gpsDetected;
+  let gpsUnavailable = Boolean(clientExif && !clientExif.gpsDetected);
   let distanceLabel: string | null = null;
   let localLocationMatch: VerificationCheckStatus = 'Unavailable';
   if (
-    clientExif.gpsDetected &&
+    mode === 'damage_report' &&
+    clientExif?.gpsDetected &&
     typeof clientExif.latitude === 'number' &&
     typeof clientExif.longitude === 'number' &&
     typeof reportLocation?.latitude === 'number' &&
@@ -123,18 +126,22 @@ export async function validatePhotoWithBackend({
       localLocationMatch = 'Warning';
       warnings.add('GPS_MISMATCH');
     }
-  } else if (clientExif.gpsDetected) {
+  } else if (mode === 'damage_report' && clientExif?.gpsDetected) {
     localLocationMatch = 'Inconclusive';
   }
 
   const localChecksSummary: VerificationChecksSummary = {
-    gpsVerification:
-      clientExif.gpsStatus === 'GPS_FOUND'
-        ? 'Verified'
-        : clientExif.gpsStatus === 'GPS_READ_ERROR'
-          ? 'Warning'
-          : 'Unavailable',
-    locationMatch: localLocationMatch,
+    ...(mode === 'damage_report'
+      ? {
+          gpsVerification:
+            clientExif?.gpsStatus === 'GPS_FOUND'
+              ? ('Verified' as const)
+              : clientExif?.gpsStatus === 'GPS_READ_ERROR'
+                ? ('Warning' as const)
+                : ('Unavailable' as const),
+          locationMatch: localLocationMatch,
+        }
+      : {}),
     imageQuality: quality.isBlurry ? 'Warning' : 'Verified',
     duplicateDetection: 'Unavailable',
     aiGeneratedAnalysis: 'Unavailable',
@@ -143,6 +150,18 @@ export async function validatePhotoWithBackend({
   const baseUrl = getApiBaseUrl();
   if (!baseUrl || (typeof navigator !== 'undefined' && !navigator.onLine)) {
     const arr = Array.from(warnings);
+    if (mode === 'guest_emergency') {
+      arr.push('PHOTO_CHECK_UNAVAILABLE');
+      return {
+        status: 'ERROR',
+        warnings: arr,
+        gpsUnavailable: false,
+        aiUnavailable: true,
+        checksSummary: localChecksSummary,
+        errorReason: 'checks_unavailable',
+        blurVariance: quality.blurVariance,
+      };
+    }
     return {
       status: arr.length > 0 ? 'WARNING' : 'INCONCLUSIVE',
       warnings: arr,
@@ -158,7 +177,7 @@ export async function validatePhotoWithBackend({
         message: 'AI image detection is unavailable. Other photo verification checks are still active.',
       },
       blurVariance: quality.blurVariance,
-      exif: clientExif,
+      ...(clientExif ? { exif: clientExif } : {}),
     };
   }
 
@@ -174,7 +193,7 @@ export async function validatePhotoWithBackend({
     const formData = new FormData();
     formData.append('photo', file);
     formData.append('category', category);
-    if (reportLocation) {
+    if (mode === 'damage_report' && reportLocation) {
       formData.append('location', JSON.stringify(reportLocation));
     }
 
@@ -189,15 +208,27 @@ export async function validatePhotoWithBackend({
       return {
         status: 'ERROR',
         warnings: [],
-        gpsUnavailable: true,
+        gpsUnavailable: false,
         aiUnavailable: false,
         errorReason: 'invalid_format',
-        exif: clientExif,
+        ...(clientExif ? { exif: clientExif } : {}),
       };
     }
 
     if (!res.ok) {
       const arr = Array.from(warnings);
+      if (mode === 'guest_emergency') {
+        arr.push('PHOTO_CHECK_UNAVAILABLE');
+        return {
+          status: 'ERROR',
+          warnings: arr,
+          gpsUnavailable: false,
+          aiUnavailable: true,
+          checksSummary: localChecksSummary,
+          errorReason: 'checks_unavailable',
+          blurVariance: quality.blurVariance,
+        };
+      }
       return {
         status: arr.length > 0 ? 'WARNING' : 'INCONCLUSIVE',
         warnings: arr,
@@ -205,7 +236,7 @@ export async function validatePhotoWithBackend({
         aiUnavailable: true,
         checksSummary: localChecksSummary,
         blurVariance: quality.blurVariance,
-        exif: clientExif,
+        ...(clientExif ? { exif: clientExif } : {}),
       };
     }
 
@@ -214,6 +245,8 @@ export async function validatePhotoWithBackend({
       validFormat?: boolean;
       possibleDuplicate?: boolean;
       exif?: { gpsDetected?: boolean };
+      acceptedForEmergencyReport?: boolean;
+      hash?: string;
       locationComparison?: { status?: string; distanceLabel?: string | null };
       aiAnalysis?: {
         available?: boolean;
@@ -229,10 +262,10 @@ export async function validatePhotoWithBackend({
       return {
         status: 'ERROR',
         warnings: [],
-        gpsUnavailable: true,
+        gpsUnavailable: false,
         aiUnavailable: false,
         errorReason: 'invalid_format',
-        exif: clientExif,
+        ...(clientExif ? { exif: clientExif } : {}),
       };
     }
 
@@ -243,9 +276,9 @@ export async function validatePhotoWithBackend({
       warnings.add('GPS_MISMATCH');
       distanceLabel = data.locationComparison.distanceLabel ?? null;
     }
-    if (data.exif?.gpsDetected === false) {
+    if (mode === 'damage_report' && data.exif?.gpsDetected === false) {
       gpsUnavailable = true;
-    } else if (data.exif?.gpsDetected === true) {
+    } else if (mode === 'damage_report' && data.exif?.gpsDetected === true) {
       gpsUnavailable = false;
     }
 
@@ -273,6 +306,52 @@ export async function validatePhotoWithBackend({
     }
 
     const arr = Array.from(warnings);
+    if (mode === 'guest_emergency') {
+      const checksSummary: VerificationChecksSummary = {
+        imageQuality:
+          quality.isBlurry || data.checksSummary?.imageQuality === 'Warning'
+            ? 'Warning'
+            : 'Verified',
+        duplicateDetection: data.possibleDuplicate ? 'Warning' : 'Verified',
+        aiGeneratedAnalysis:
+          data.checksSummary?.aiGeneratedAnalysis ??
+          (aiAuthenticity.status === 'NO_SIGNALS_DETECTED'
+            ? 'Verified'
+            : aiAuthenticity.status === 'AI_GENERATION_SUSPECTED'
+              ? 'Warning'
+              : aiAuthenticity.status === 'INCONCLUSIVE'
+                ? 'Inconclusive'
+                : 'Unavailable'),
+      };
+      const accepted = data.acceptedForEmergencyReport === true;
+      if (!accepted) {
+        if (data.acceptedForEmergencyReport === false && arr.length === 0) {
+          arr.push('PHOTO_CHECK_UNAVAILABLE');
+        }
+        return {
+          status: 'ERROR',
+          warnings: arr,
+          gpsUnavailable: false,
+          aiUnavailable: !aiAvailable || aiAuthenticity.status === 'ANALYSIS_UNAVAILABLE',
+          aiAuthenticity,
+          checksSummary,
+          errorReason: 'photo_checks_failed',
+          blurVariance: quality.blurVariance,
+          imageHash: data.hash,
+        };
+      }
+      return {
+        status: 'VALID',
+        warnings: [],
+        gpsUnavailable: false,
+        aiUnavailable: false,
+        aiAuthenticity,
+        checksSummary,
+        blurVariance: quality.blurVariance,
+        imageHash: data.hash,
+      };
+    }
+
     const status: PhotoValidationStatus =
       arr.length > 0
         ? 'WARNING'
@@ -311,10 +390,23 @@ export async function validatePhotoWithBackend({
       checksSummary: mergedChecks,
       distanceLabel,
       blurVariance: quality.blurVariance,
+      imageHash: data.hash,
       exif: clientExif,
     };
   } catch {
     const arr = Array.from(warnings);
+    if (mode === 'guest_emergency') {
+      arr.push('PHOTO_CHECK_UNAVAILABLE');
+      return {
+        status: 'ERROR',
+        warnings: arr,
+        gpsUnavailable: false,
+        aiUnavailable: true,
+        checksSummary: localChecksSummary,
+        errorReason: 'checks_unavailable',
+        blurVariance: quality.blurVariance,
+      };
+    }
     return {
       status: arr.length > 0 ? 'WARNING' : 'INCONCLUSIVE',
       warnings: arr,
@@ -330,7 +422,7 @@ export async function validatePhotoWithBackend({
         message: 'AI image detection is unavailable. Other photo verification checks are still active.',
       },
       blurVariance: quality.blurVariance,
-      exif: clientExif,
+      ...(clientExif ? { exif: clientExif } : {}),
     };
   } finally {
     window.clearTimeout(timeoutId);

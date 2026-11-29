@@ -262,6 +262,7 @@ export function buildVerificationChecksSummary({
   clarityOk,
   duplicateInfo,
   aiAuthenticity,
+  verifyLocation = true,
 }) {
   const gpsVerification =
     exif?.gpsStatus === 'GPS_FOUND'
@@ -292,8 +293,7 @@ export function buildVerificationChecksSummary({
           : 'Unavailable';
 
   return {
-    gpsVerification,
-    locationMatch,
+    ...(verifyLocation ? { gpsVerification, locationMatch } : {}),
     imageQuality,
     duplicateDetection,
     aiGeneratedAnalysis,
@@ -301,10 +301,18 @@ export function buildVerificationChecksSummary({
 }
 
 /**
- * Combines EXIF GPS, Haversine comparison, AI relevance, and duplicate check into an advisory assessment.
- * Never claims conclusive proof and never auto-approves or auto-rejects relief claims.
+ * Combines available photo signals into a staff-facing advisory assessment.
+ * It does not approve or reject an emergency report; emergency photo attachments
+ * are separately kept only when the required automated checks pass.
  */
-export function assessEvidence({ exif, locationComparison, aiAnalysis, aiAuthenticity, duplicateInfo }) {
+export function assessEvidence({
+  exif,
+  locationComparison,
+  aiAnalysis,
+  aiAuthenticity,
+  duplicateInfo,
+  verifyLocation = true,
+}) {
   if (duplicateInfo?.isDuplicate) {
     return {
       result: 'Possible Duplicate',
@@ -316,14 +324,34 @@ export function assessEvidence({ exif, locationComparison, aiAnalysis, aiAuthent
   if (
     aiAuthenticity?.status === 'AI_GENERATION_SUSPECTED' ||
     aiAuthenticity?.status === 'INCONCLUSIVE' ||
-    locationComparison?.status === 'GPS_MISMATCH' ||
-    locationComparison?.status === 'MANUAL_REVIEW' ||
+    (verifyLocation && locationComparison?.status === 'GPS_MISMATCH') ||
+    (verifyLocation && locationComparison?.status === 'MANUAL_REVIEW') ||
     aiAnalysis?.relevant === false
   ) {
     return {
       result: 'Needs Review',
       advisoryOnly: true,
       summary: 'Location mismatch, authenticity check, or damage relevance requires staff review.',
+    };
+  }
+
+  if (!verifyLocation) {
+    if (
+      aiAnalysis?.available &&
+      aiAnalysis?.relevant === true &&
+      aiAnalysis?.clarityOk === true &&
+      aiAuthenticity?.status === 'NO_SIGNALS_DETECTED'
+    ) {
+      return {
+        result: 'Evidence Checks Passed',
+        advisoryOnly: true,
+        summary: 'Photo relevance, clarity, duplicate, and AI-authenticity checks passed. Authenticity remains an AI estimate.',
+      };
+    }
+    return {
+      result: 'Needs Review',
+      advisoryOnly: true,
+      summary: 'One or more required photo checks did not pass.',
     };
   }
 

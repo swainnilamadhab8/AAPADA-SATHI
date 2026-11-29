@@ -1141,6 +1141,9 @@ export interface TranslationDictionary {
     aiPendingMsg: string;
     duplicateTitle: string;
     duplicateMsg: string;
+    photoCheckUnavailableTitle: string;
+    photoCheckUnavailableMsg: string;
+    photoRejectedMsg: string;
     gpsMismatchTitle: string;
     gpsMismatchMsg: string;
     gpsUnavailableMsg: string;
@@ -1207,6 +1210,7 @@ export interface TranslationDictionary {
     uploadingProgressLabel: string;
     photoPrivacyNote: string;
     photosAttachedLabel: string;
+    rejectedPhotosNotice: string;
   };
   assistanceDirectory: {
     pageTitle: string;

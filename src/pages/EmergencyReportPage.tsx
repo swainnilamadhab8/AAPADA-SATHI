@@ -425,6 +425,15 @@ export function EmergencyReportPage() {
                   </strong>
                 </div>
               )}
+              {typeof submitResult.rejectedPhotoCount === 'number' &&
+                submitResult.rejectedPhotoCount > 0 && (
+                  <p className="pt-2 border-t border-slate-100 text-xs text-amber-800">
+                    {t.emergencyReport.rejectedPhotosNotice.replace(
+                      '{count}',
+                      String(submitResult.rejectedPhotoCount)
+                    )}
+                  </p>
+                )}
             </div>
 
             <div className="grid grid-cols-1 gap-2.5">
@@ -557,9 +566,7 @@ export function EmergencyReportPage() {
             photos={photos}
             onChange={setPhotos}
             category={category || 'other_urgent'}
-            reportLocation={location}
             onReviewCategory={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
-            onReviewLocation={() => window.scrollTo({ top: 260, behavior: 'smooth' })}
             disabled={submitting}
           />
         </Card>

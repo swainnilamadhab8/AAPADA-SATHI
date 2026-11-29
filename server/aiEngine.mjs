@@ -87,8 +87,9 @@ async function callGeminiVision({ buffer, mimeType, category }) {
   const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
   const prompt = `You are a disaster-damage recognition assistant for Odisha Disaster Connect (OSDMA).
-Analyze what is visually present in this photo for selected damage category "${category}".
-Focus strictly on damage recognition and category relevance; do not assess whether the image is AI-generated.
+Analyze what is visually present in this photo for the selected emergency type "${category}".
+Mark it relevant only when the visible scene clearly fits the selected emergency type; mark it false when it is clearly unrelated.
+Also assess whether the image appears to be a genuine camera photo or AI-generated. Use "likely_original_camera_photo" only when there are clear photographic cues; use "possible_ai_generated" only when there are clear synthetic-image cues; otherwise use "inconclusive". This is a visual estimate, not proof of authenticity.
 Return ONLY valid JSON with these exact keys:
 {
   "relevant": boolean (true if photo appears relevant to physical/environmental damage or hazard, false if clearly unrelated),
@@ -97,6 +98,9 @@ Return ONLY valid JSON with these exact keys:
   "detectedCategory": one of ["tree","electric_pole","building","road","drainage","public_property","other"],
   "severity": one of ["low","medium","high","critical"],
   "confidence": number between 0 and 1,
+  "aiGenerationAssessment": one of ["likely_original_camera_photo","possible_ai_generated","inconclusive"],
+  "aiGenerationConfidence": number between 0 and 1,
+  "aiGenerationReason": string (brief visible cues supporting the authenticity estimate),
   "visibleObjects": string (concise description of visible objects and conditions),
   "uncertainty": string (any image quality limitations, blur, lighting issues, or ambiguity),
   "message": string (1 concise advisory sentence summarizing visual relevance for staff review)
@@ -153,20 +157,22 @@ export async function verifyPhotoWithAi({
   description = '',
   reportLocation = null,
   knownHashes = {},
+  verifyLocation = true,
 }) {
   const sig = detectImageSignature(buffer);
   const validFormat = Boolean(sig);
   const clarityOk = validFormat && buffer.length >= 6000;
 
-  const [exif, aiAuthenticity] = await Promise.all([
-    extractPhotoExifMetadata(buffer),
+  const [exif, detectedAuthenticity] = await Promise.all([
+    verifyLocation ? extractPhotoExifMetadata(buffer) : Promise.resolve(null),
     assessAiImageAuthenticity({
       buffer,
       mimeType: sig || mimeType,
       fileName,
     }),
   ]);
-  const locationComparison = compareReportLocation(exif, reportLocation);
+  let aiAuthenticity = detectedAuthenticity;
+  const locationComparison = verifyLocation ? compareReportLocation(exif, reportLocation) : null;
 
   const hashes = { ...computeImageHashes(buffer), sizeBytes: buffer.length };
   const duplicateInfo = detectDuplicateImage(hashes, knownHashes);
@@ -180,6 +186,55 @@ export async function verifyPhotoWithAi({
     });
   } catch {
     aiVision = null;
+  }
+
+  // Use Gemini Vision as the authenticity estimate when no dedicated detector
+  // or provenance signal is available. This remains advisory and is never
+  // treated as proof that an image is genuine.
+  if (
+    (aiAuthenticity.status === 'ANALYSIS_UNAVAILABLE' || aiAuthenticity.status === 'ANALYSIS_FAILED') &&
+    aiVision?.aiGenerationAssessment
+  ) {
+    const confidence = Number(aiVision.aiGenerationConfidence);
+    if (
+      aiVision.aiGenerationAssessment === 'possible_ai_generated' &&
+      Number.isFinite(confidence) &&
+      confidence >= 0.65
+    ) {
+      aiAuthenticity = {
+        status: 'AI_GENERATION_SUSPECTED',
+        probability: confidence,
+        score: confidence,
+        category: 'ai_generated_suspected',
+        provider: 'gemini-vision-estimate',
+        indicators: [String(aiVision.aiGenerationReason || 'Gemini Vision found possible synthetic-image cues.')],
+        message: 'Gemini Vision found possible AI-generation cues. This estimate can be wrong.',
+      };
+    } else if (
+      aiVision.aiGenerationAssessment === 'likely_original_camera_photo' &&
+      Number.isFinite(confidence) &&
+      confidence >= 0.75
+    ) {
+      aiAuthenticity = {
+        status: 'NO_SIGNALS_DETECTED',
+        probability: null,
+        score: confidence,
+        category: 'no_signals_detected',
+        provider: 'gemini-vision-estimate',
+        indicators: [],
+        message: 'Gemini Vision found no strong visual AI-generation cues; this does not prove authenticity.',
+      };
+    } else {
+      aiAuthenticity = {
+        status: 'INCONCLUSIVE',
+        probability: Number.isFinite(confidence) ? confidence : null,
+        score: Number.isFinite(confidence) ? confidence : null,
+        category: 'inconclusive',
+        provider: 'gemini-vision-estimate',
+        indicators: aiVision.aiGenerationReason ? [String(aiVision.aiGenerationReason)] : [],
+        message: 'Gemini Vision could not confidently assess whether the image is AI-generated.',
+      };
+    }
   }
 
   let effectiveCategory = category;
@@ -259,6 +314,7 @@ export async function verifyPhotoWithAi({
     aiAnalysis,
     aiAuthenticity,
     duplicateInfo,
+    verifyLocation,
   });
 
   const checksSummary = buildVerificationChecksSummary({
@@ -268,6 +324,7 @@ export async function verifyPhotoWithAi({
     clarityOk: finalClarity,
     duplicateInfo,
     aiAuthenticity,
+    verifyLocation,
   });
 
   return {
@@ -296,6 +353,17 @@ export async function verifyPhotoWithAi({
     verificationSource,
     message,
   };
+}
+
+export function isEmergencyPhotoAccepted(analysis) {
+  return Boolean(
+    analysis?.validFormat === true &&
+      analysis?.aiAnalysis?.available === true &&
+      analysis?.aiAnalysis?.relevant === true &&
+      analysis?.aiAnalysis?.clarityOk === true &&
+      analysis?.possibleDuplicate === false &&
+      analysis?.aiAuthenticity?.status === 'NO_SIGNALS_DETECTED'
+  );
 }
 
 export class GeminiChatError extends Error {

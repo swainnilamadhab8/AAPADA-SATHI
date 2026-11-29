@@ -124,6 +124,12 @@ export function PhotoValidationPanel({
         secondaryLabel: pv.reviewPhotoBtn,
         onSecondary: onReplace,
       },
+      PHOTO_CHECK_UNAVAILABLE: {
+        title: pv.photoCheckUnavailableTitle,
+        message: pv.photoCheckUnavailableMsg,
+        primaryLabel: pv.replacePhotoBtn,
+        onPrimary: onReplace,
+      },
       GPS_MISMATCH: {
         title: pv.gpsMismatchTitle,
         message: pv.gpsMismatchMsg,
@@ -209,14 +215,18 @@ export function PhotoValidationPanel({
     <div className="w-full min-w-0 space-y-2">
       {validation.checksSummary && (
         <div className="w-full rounded-xl border border-slate-200 bg-slate-50/80 p-2.5 space-y-1.5 text-xs">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-slate-700 font-medium">{pv.checkGpsLabel}</span>
-            {statusBadge(validation.checksSummary.gpsVerification)}
-          </div>
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-slate-700 font-medium">{pv.checkLocationLabel}</span>
-            {statusBadge(validation.checksSummary.locationMatch)}
-          </div>
+          {showGpsUnavailable && validation.checksSummary.gpsVerification && (
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-slate-700 font-medium">{pv.checkGpsLabel}</span>
+              {statusBadge(validation.checksSummary.gpsVerification)}
+            </div>
+          )}
+          {showGpsUnavailable && validation.checksSummary.locationMatch && (
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-slate-700 font-medium">{pv.checkLocationLabel}</span>
+              {statusBadge(validation.checksSummary.locationMatch)}
+            </div>
+          )}
           <div className="flex items-center justify-between gap-2">
             <span className="text-slate-700 font-medium">{pv.checkQualityLabel}</span>
             {statusBadge(validation.checksSummary.imageQuality)}
@@ -240,6 +250,7 @@ export function PhotoValidationPanel({
       )}
 
       {validation.warnings
+        .filter((w) => showGpsUnavailable || w !== 'GPS_MISMATCH')
         .filter((w) => !(w === 'POSSIBLE_AI_GENERATED' && aiWarningDismissed))
         .map(renderWarningCard)}
 

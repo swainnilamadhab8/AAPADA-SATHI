@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Camera, ImagePlus, MapPin, RefreshCw, ShieldCheck, Trash2, Upload } from 'lucide-react';
+import { Camera, ImagePlus, RefreshCw, ShieldCheck, Trash2, Upload } from 'lucide-react';
 import { Button } from '../ui';
 import { useLanguage } from '../../i18n/LanguageContext';
 import {
@@ -8,11 +8,6 @@ import {
   validateEmergencyPhoto,
   type EmergencyPhotoItem,
 } from '../../services/emergencyReportService';
-import {
-  extractClientPhotoExif,
-  formatDistanceLabel,
-  haversineDistanceMeters,
-} from '../../utils/exifClient';
 import { validatePhotoWithBackend } from '../../services/photoValidationService';
 import { PhotoValidationPanel } from './PhotoValidationPanel';
 
@@ -20,9 +15,7 @@ export interface GuestPhotoUploaderProps {
   photos: EmergencyPhotoItem[];
   onChange: (photos: EmergencyPhotoItem[]) => void;
   category?: string;
-  reportLocation?: { latitude?: number; longitude?: number };
   onReviewCategory?: () => void;
-  onReviewLocation?: () => void;
   disabled?: boolean;
 }
 
@@ -36,7 +29,7 @@ function formatFileSize(bytes: number): string {
 }
 
 /**
- * Re-encodes image through an offscreen canvas to strip EXIF/GPS metadata
+ * Re-encodes oversized images through an offscreen canvas to strip metadata
  * and downscale oversized photos while keeping them clear for verification.
  */
 async function sanitizeAndCompressPhoto(file: File): Promise<File> {
@@ -95,9 +88,7 @@ export function GuestPhotoUploader({
   photos,
   onChange,
   category = 'other_urgent',
-  reportLocation,
   onReviewCategory,
-  onReviewLocation,
   disabled = false,
 }: GuestPhotoUploaderProps) {
   const { t } = useLanguage();
@@ -125,22 +116,49 @@ export function GuestPhotoUploader({
     const result = await validatePhotoWithBackend({
       file: item.file,
       category,
-      reportLocation,
       mode: 'guest_emergency',
     });
 
-    if (result.status === 'ERROR') {
+    const isDuplicateInCurrentSelection = Boolean(
+      result.imageHash &&
+        photosRef.current.some(
+          (photo) => photo.id !== item.id && photo.validation?.imageHash === result.imageHash
+        )
+    );
+    const finalResult = isDuplicateInCurrentSelection
+      ? {
+          ...result,
+          status: 'ERROR' as const,
+          warnings: Array.from(new Set([...result.warnings, 'POSSIBLE_DUPLICATE' as const])),
+          errorReason: 'duplicate',
+        }
+      : result;
+
+    if (finalResult.status === 'ERROR') {
       URL.revokeObjectURL(item.previewUrl);
-      setErrorMsg(t.photoValidation.invalidCorruptedMsg);
-      onChange(photosRef.current.filter((p) => p.id !== item.id));
+      const reasonMessage = finalResult.warnings.includes('WRONG_CATEGORY')
+        ? t.photoValidation.wrongCategoryMsg
+        : finalResult.warnings.includes('POSSIBLE_DUPLICATE')
+          ? t.photoValidation.duplicateMsg
+          : finalResult.warnings.includes('POSSIBLE_AI_GENERATED')
+            ? t.photoValidation.aiGeneratedMsg
+            : finalResult.warnings.includes('BLURRY_OR_POOR_QUALITY')
+              ? t.photoValidation.blurryMsg
+              : finalResult.errorReason === 'corrupted' || finalResult.errorReason === 'invalid_format'
+                ? t.photoValidation.invalidCorruptedMsg
+                : t.photoValidation.photoRejectedMsg;
+      setErrorMsg(reasonMessage);
+      const remaining = photosRef.current.filter((p) => p.id !== item.id);
+      photosRef.current = remaining;
+      onChange(remaining);
       return;
     }
 
-    onChange(
-      photosRef.current.map((p) =>
-        p.id === item.id ? { ...p, validation: result } : p
-      )
+    const updated = photosRef.current.map((p) =>
+      p.id === item.id ? { ...p, validation: finalResult } : p
     );
+    photosRef.current = updated;
+    onChange(updated);
   };
 
   const handleIncomingFiles = async (fileList: FileList | File[]) => {
@@ -188,7 +206,6 @@ export function GuestPhotoUploader({
     try {
       const nextItems: EmergencyPhotoItem[] = [];
       for (const rawFile of filesToProcess) {
-        const exif = await extractClientPhotoExif(rawFile);
         // Preserve original file when within size limit so EXIF/XMP/C2PA provenance & pixel integrity stay intact for backend detection
         const cleanFile =
           rawFile.size <= MAX_EMERGENCY_PHOTO_BYTES
@@ -200,11 +217,10 @@ export function GuestPhotoUploader({
           fileName: cleanFile.name,
           sizeBytes: cleanFile.size,
           previewUrl: URL.createObjectURL(cleanFile),
-          exif,
           validation: {
             status: 'VALIDATING',
             warnings: [],
-            gpsUnavailable: !exif.gpsDetected,
+            gpsUnavailable: false,
             aiUnavailable: false,
           },
         });
@@ -239,7 +255,6 @@ export function GuestPhotoUploader({
 
     setProcessing(true);
     try {
-      const exif = await extractClientPhotoExif(file);
       const cleanFile =
         file.size <= MAX_EMERGENCY_PHOTO_BYTES
           ? file
@@ -255,11 +270,10 @@ export function GuestPhotoUploader({
           fileName: cleanFile.name,
           sizeBytes: cleanFile.size,
           previewUrl: nextUrl,
-          exif,
           validation: {
             status: 'VALIDATING',
             warnings: [],
-            gpsUnavailable: !exif.gpsDetected,
+            gpsUnavailable: false,
             aiUnavailable: false,
           },
         };
@@ -399,23 +413,6 @@ export function GuestPhotoUploader({
         <div className="space-y-4">
           <div className="space-y-4">
             {photos.map((photo, index) => {
-              const gpsStatus = photo.exif?.gpsStatus ?? 'GPS_NOT_FOUND';
-              const hasReportCoords =
-                typeof reportLocation?.latitude === 'number' &&
-                typeof reportLocation?.longitude === 'number';
-              const distanceMeters =
-                gpsStatus === 'GPS_FOUND' &&
-                hasReportCoords &&
-                typeof photo.exif?.latitude === 'number' &&
-                typeof photo.exif?.longitude === 'number'
-                  ? haversineDistanceMeters(
-                      photo.exif.latitude,
-                      photo.exif.longitude,
-                      reportLocation.latitude as number,
-                      reportLocation.longitude as number
-                    )
-                  : null;
-
               return (
                 <div
                   key={photo.id}
@@ -443,45 +440,6 @@ export function GuestPhotoUploader({
                       <p className="text-xs text-slate-500">{formatFileSize(photo.sizeBytes)}</p>
                     </div>
 
-                    {/* GPS Metadata Status */}
-                    {gpsStatus === 'GPS_FOUND' &&
-                    photo.exif?.latitude !== null &&
-                    photo.exif?.longitude !== null ? (
-                      <div className="w-full rounded-xl border border-emerald-200 bg-emerald-50/70 p-2.5 text-xs text-emerald-950 space-y-1">
-                        <p className="font-bold flex items-center gap-1.5">
-                          <MapPin className="h-3.5 w-3.5 text-emerald-700 shrink-0" aria-hidden="true" />
-                          <span>{t.photoValidation.gpsFoundTitle}</span>
-                        </p>
-                        <p className="font-mono text-[11px] text-emerald-900">
-                          {t.photoValidation.gpsLatitudeLabel}: {photo.exif?.latitude}
-                        </p>
-                        <p className="font-mono text-[11px] text-emerald-900">
-                          {t.photoValidation.gpsLongitudeLabel}: {photo.exif?.longitude}
-                        </p>
-                        {distanceMeters !== null && (
-                          <p className="text-[11px] font-semibold pt-0.5">
-                            {distanceMeters <= 500
-                              ? `GPS_MATCH (${formatDistanceLabel(distanceMeters)})`
-                              : distanceMeters <= 2000
-                                ? `MANUAL_REVIEW (${formatDistanceLabel(distanceMeters)})`
-                                : `GPS_MISMATCH (${formatDistanceLabel(distanceMeters)})`}
-                          </p>
-                        )}
-                      </div>
-                    ) : gpsStatus === 'GPS_READ_ERROR' ? (
-                      <div className="w-full rounded-xl border border-amber-300 bg-amber-50 p-2.5 text-xs text-amber-950 space-y-0.5">
-                        <p className="font-bold">{t.photoValidation.gpsReadErrorTitle}</p>
-                        <p className="text-amber-900">{t.photoValidation.gpsReadErrorMsg}</p>
-                      </div>
-                    ) : (
-                      <div className="w-full rounded-xl border border-royal-200 bg-royal-50/70 p-2.5 text-xs text-royal-950 flex items-start gap-2">
-                        <MapPin className="h-4 w-4 text-royal-600 shrink-0 mt-0.5" aria-hidden="true" />
-                        <span className="leading-relaxed break-words">
-                          {t.photoValidation.gpsUnavailableMsg}
-                        </span>
-                      </div>
-                    )}
-
                     {/* Full-width Validation Status / Warning Panel */}
                     <PhotoValidationPanel
                       validation={photo.validation}
@@ -493,7 +451,6 @@ export function GuestPhotoUploader({
                       onRetake={() => cameraInputRef.current?.click()}
                       onRetry={() => void runValidationForItem(photo)}
                       onReviewCategory={onReviewCategory}
-                      onReviewLocation={onReviewLocation}
                     />
 
                     {/* Responsive Action Buttons */}
