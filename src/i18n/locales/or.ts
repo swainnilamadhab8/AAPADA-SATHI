@@ -1275,8 +1275,8 @@ export const or: TranslationDictionary = {
     photosAttachedLabel: 'ସଂଲଗ୍ନ ଫଟୋ',
   },
   assistanceDirectory: {
-    pageTitle: 'ସାହାଯ୍ୟ ଆବଶ୍ୟକ',
-    subtitle: 'ଆବଶ୍ୟକ ସାହାଯ୍ୟ ବାଛନ୍ତୁ ଏବଂ ଯାଞ୍ଚ ହୋଇଥିବା ଜରୁରୀ ଫୋନ୍ ନମ୍ବର ଦେଖନ୍ତୁ।',
+    pageTitle: 'ଜରୁରୀକାଳୀନ କଲ୍',
+    subtitle: 'ଜରୁରୀ ପରିସ୍ଥିତି ବାଛନ୍ତୁ ଏବଂ ଠିକ୍ ଯୋଗାଯୋଗ ନମ୍ବର ଦେଖନ୍ତୁ।',
     guestBadge: 'ସର୍ବସାଧାରଣ ହେଲ୍ପଲାଇନ୍ — ଲଗଇନ୍ ଆବଶ୍ୟକ ନାହିଁ',
     catRescueTitle: 'ଜରୁରୀ ଉଦ୍ଧାର',
     catRescueDesc: 'ବନ୍ୟା ପାଣିରେ ଫସି ରହିଲେ, ଘର ଭୁଶୁଡ଼ିଲେ କିମ୍ବା ତୁରନ୍ତ ଜୀବନ ବିପଦ ଥିଲେ।',
