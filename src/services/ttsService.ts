@@ -45,6 +45,15 @@ export function resumeTts(): void {
   window.speechSynthesis.resume();
 }
 
+export function sanitizeTextForSpeech(text: string): string {
+  return text
+    .replace(/https?:\/\/\S+/gi, '')
+    .replace(/```[\s\S]*?```/g, '')
+    .replace(/[`*_~#>|]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 export function speakText(
   text: string,
   language: Language,
@@ -54,12 +63,13 @@ export function speakText(
     onBoundary?: (charIndex: number) => void;
   }
 ): boolean {
-  if (!isTtsSupported() || !text.trim()) {
+  const cleanText = sanitizeTextForSpeech(text);
+  if (!isTtsSupported() || !cleanText) {
     return false;
   }
 
   window.speechSynthesis.cancel();
-  const utterance = new SpeechSynthesisUtterance(text);
+  const utterance = new SpeechSynthesisUtterance(cleanText);
   const { voice } = getVoiceForLanguage(language);
   if (voice) utterance.voice = voice;
   utterance.lang = language === 'or' ? 'or-IN' : 'en-IN';

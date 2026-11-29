@@ -7,8 +7,6 @@ import {
   FileWarning,
   HeartHandshake,
   MapPin,
-  Mic,
-  MicOff,
   PhoneCall,
   RefreshCw,
   Send,
@@ -21,14 +19,18 @@ import {
   Wind,
 } from 'lucide-react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
+import { ConversationFormAssistant } from '../ai-sahayata/ConversationFormAssistant';
+import { VoiceConversationController } from '../ai-sahayata/VoiceConversationController';
 import { AppShell } from '../components/layout';
 import {
   AlertBanner,
   Button,
   Card,
   ConfirmationDialog,
+  ListenButton,
   StatusBadge,
 } from '../components/ui';
+import { useAccessibility } from '../context/AccessibilityContext';
 import { useLanguage } from '../i18n/LanguageContext';
 import { ROUTES } from '../routes/routes';
 import {
@@ -40,9 +42,7 @@ import {
   detectEmergencyKeywords,
   detectRelevantQuickActions,
   getAiChatEndpoint,
-  isSttSupported,
   sendAiMessage,
-  startSpeechRecognition,
   type AiQuickActionId,
   type ChatMessage,
 } from '../services/aiSahayataService';
@@ -50,14 +50,16 @@ import { isTtsSupported, speakText, stopTts } from '../services/ttsService';
 
 export function AiSahayataPage() {
   const { language, t } = useLanguage();
+  const { settings, setVoiceAssistant } = useAccessibility();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
 
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
-  const [listening, setListening] = useState(false);
-  const [micError, setMicError] = useState(false);
+  const [voiceMode, setVoiceMode] = useState(true);
+  const [showFormHelper, setShowFormHelper] = useState(false);
+  const [pendingNav, setPendingNav] = useState<{ label: string; route: string } | null>(null);
   const [speakingId, setSpeakingId] = useState<string | null>(null);
   const [clearDialogOpen, setClearDialogOpen] = useState(false);
   const [isOnline, setIsOnline] = useState(() =>
@@ -69,12 +71,11 @@ export function AiSahayataPage() {
   );
 
   const bottomRef = useRef<HTMLDivElement>(null);
-  const stopSttRef = useRef<(() => void) | null>(null);
   const initialQueryHandledRef = useRef(false);
 
   const hasAiEndpoint = Boolean(getAiChatEndpoint());
   const ttsSupported = isTtsSupported();
-  const sttSupported = isSttSupported();
+  const autoSpeakReplies = voiceMode || settings.voiceAssistant;
 
   useEffect(() => {
     const onOnline = () => setIsOnline(true);
@@ -85,7 +86,6 @@ export function AiSahayataPage() {
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
       stopTts();
-      stopSttRef.current?.();
     };
   }, []);
 
@@ -172,7 +172,8 @@ export function AiSahayataPage() {
       messages
         .filter((m) => m.status !== 'error')
         .slice(-8)
-        .map((m) => ({ role: m.role, text: m.text }))
+        .map((m) => ({ role: m.role, text: m.text })),
+      settings.voiceAssistant || voiceMode
     );
 
     setSending(false);
@@ -182,10 +183,11 @@ export function AiSahayataPage() {
         result.quickActions && result.quickActions.length > 0
           ? result.quickActions
           : detectedActions;
+      const assistantId = `a-${Date.now()}`;
       setMessages((prev) => [
         ...prev,
         {
-          id: `a-${Date.now()}`,
+          id: assistantId,
           role: 'assistant',
           text: result.reply,
           timestamp: formatTime(),
@@ -196,6 +198,13 @@ export function AiSahayataPage() {
           isEmergencyGuidance: isEmergency,
         },
       ]);
+      if (autoSpeakReplies && ttsSupported) {
+        setSpeakingId(assistantId);
+        speakText(result.reply, language, {
+          onEnd: () => setSpeakingId(null),
+          onError: () => setSpeakingId(null),
+        });
+      }
       return;
     }
 
@@ -245,26 +254,6 @@ export function AiSahayataPage() {
     void handleSend(prevUser.text);
   };
 
-  const handleToggleMic = () => {
-    if (!sttSupported) return;
-    if (listening) {
-      stopSttRef.current?.();
-      setListening(false);
-      return;
-    }
-    setMicError(false);
-    setListening(true);
-    stopSttRef.current = startSpeechRecognition(
-      language,
-      (transcript) => setInput((prev) => (prev ? `${prev} ${transcript}` : transcript)),
-      () => {
-        setMicError(true);
-        setListening(false);
-      },
-      () => setListening(false)
-    );
-  };
-
   const handleToggleSpeak = (msg: ChatMessage) => {
     if (!ttsSupported) return;
     if (speakingId === msg.id) {
@@ -278,6 +267,22 @@ export function AiSahayataPage() {
       onError: () => setSpeakingId(null),
     });
   };
+
+  const handleStopSpeaking = () => {
+    stopTts();
+    setSpeakingId(null);
+  };
+
+  const handleReplayLast = () => {
+    const lastReply = [...messages]
+      .reverse()
+      .find((m) => m.role === 'assistant' && m.status !== 'error');
+    if (lastReply) handleToggleSpeak(lastReply);
+  };
+
+  const hasLastReply = messages.some(
+    (m) => m.role === 'assistant' && m.status !== 'error'
+  );
 
   const handleFeedback = (msgId: string, feedback: 'helpful' | 'unhelpful') => {
     setMessages((prev) => prev.map((m) => (m.id === msgId ? { ...m, feedback } : m)));
@@ -336,6 +341,63 @@ export function AiSahayataPage() {
           </button>
         )}
       </div>
+
+      {/* Voice Assistance Mode & Guided Damage Report Bar */}
+      <div className="flex items-center justify-between gap-2 flex-wrap">
+        <button
+          type="button"
+          role="switch"
+          aria-checked={settings.voiceAssistant}
+          onClick={() => setVoiceAssistant(!settings.voiceAssistant)}
+          className={[
+            'inline-flex items-center gap-2 min-h-10 px-3.5 py-1.5 rounded-xl border text-xs font-bold transition-colors',
+            settings.voiceAssistant
+              ? 'bg-teal-700 text-white border-teal-700'
+              : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50',
+          ].join(' ')}
+        >
+          <Volume2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <span>
+            {language === 'or' ? 'ଭଏସ୍ ସହାୟତା ମୋଡ୍' : 'Voice Assistance Mode'}:{' '}
+            {settings.voiceAssistant ? (language === 'or' ? 'ଚାଲୁ' : 'ON') : language === 'or' ? 'ବନ୍ଦ' : 'OFF'}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setShowFormHelper((prev) => !prev)}
+          className="inline-flex items-center gap-1.5 min-h-10 px-3.5 py-1.5 rounded-xl border border-royal-300 bg-royal-50 text-royal-900 text-xs font-bold hover:bg-royal-100"
+        >
+          <FileWarning className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <span>
+            {language === 'or'
+              ? 'ଭଏସ୍ ଦ୍ୱାରା କ୍ଷତି ରିପୋର୍ଟ କରନ୍ତୁ'
+              : 'Guided Damage Report'}
+          </span>
+        </button>
+      </div>
+
+      {showFormHelper && (
+        <ConversationFormAssistant
+          language={language}
+          autoSpeak={autoSpeakReplies}
+          onClose={() => setShowFormHelper(false)}
+          onSubmittedReport={(summaryMsg) => {
+            setShowFormHelper(false);
+            setMessages((prev) => [
+              ...prev,
+              {
+                id: `a-${Date.now()}`,
+                role: 'assistant',
+                text: summaryMsg,
+                timestamp: formatTime(),
+                status: 'sent',
+                sourceName: 'Odisha Disaster Connect',
+              },
+            ]);
+          }}
+        />
+      )}
 
       {/* Offline Assistance Banner & Categorized Safety Topics */}
       {(!isOnline || !hasAiEndpoint) && (
@@ -544,9 +606,15 @@ export function AiSahayataPage() {
                       {t.aiChat.retryBtn}
                     </Button>
                   )}
+
+                  {!isUser && msg.status !== 'error' && (
+                    <div className="pt-1">
+                      <ListenButton compact text={msg.text} />
+                    </div>
+                  )}
                 </div>
 
-                {/* Quick Action Navigation Shortcuts */}
+                {/* Quick Action Navigation Shortcuts (with confirmation) */}
                 {!isUser && msg.quickActions && msg.quickActions.length > 0 && (
                   <div className="flex flex-wrap gap-2">
                     {msg.quickActions.map((actionId) => {
@@ -556,7 +624,7 @@ export function AiSahayataPage() {
                         <button
                           key={actionId}
                           type="button"
-                          onClick={() => navigate(meta.route)}
+                          onClick={() => setPendingNav({ label: meta.label, route: meta.route })}
                           className="min-h-10 px-3.5 py-2 rounded-xl bg-white border-2 border-royal-600 text-royal-600 text-xs font-bold inline-flex items-center gap-1.5 hover:bg-royal-50 transition-colors"
                         >
                           <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
@@ -581,60 +649,68 @@ export function AiSahayataPage() {
         </div>
       )}
 
-      {/* Composer */}
+      {/* Voice-First & Typing Composer */}
       <Card className="space-y-2.5 sticky bottom-20 z-20 border-slate-300" padding="sm">
-        {micError && (
-          <p className="text-xs font-medium text-amber-800 bg-amber-50 rounded-lg px-2.5 py-1.5">
-            {t.aiChat.micError}
-          </p>
-        )}
-        {listening && (
-          <p className="text-xs font-bold text-teal-700 px-1 animate-pulse">
-            {t.aiChat.micListening}
-          </p>
-        )}
-        <div className="flex items-end gap-2">
-          <textarea
-            rows={2}
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            onKeyDown={handleKeyDown}
-            placeholder={t.aiChat.inputPlaceholder}
-            aria-label={t.aiChat.inputPlaceholder}
-            className="flex-1 min-h-12 max-h-28 px-3 py-2.5 text-base rounded-xl bg-slate-50 border border-slate-300 focus:border-royal-600 focus:bg-white resize-none placeholder:text-slate-400"
-          />
+        <VoiceConversationController
+          language={language}
+          sending={sending}
+          isSpeaking={Boolean(speakingId)}
+          hasLastReply={hasLastReply}
+          voiceMode={voiceMode}
+          onToggleMode={setVoiceMode}
+          onSendMessage={(spoken) => void handleSend(spoken)}
+          onStopSpeaking={handleStopSpeaking}
+          onReplayLast={handleReplayLast}
+          disabled={!isOnline}
+        />
 
-          {sttSupported && (
+        {!voiceMode && (
+          <div className="flex items-end gap-2">
+            <textarea
+              rows={2}
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              onKeyDown={handleKeyDown}
+              placeholder={t.aiChat.inputPlaceholder}
+              aria-label={t.aiChat.inputPlaceholder}
+              className="flex-1 min-h-12 max-h-28 px-3 py-2.5 text-base rounded-xl bg-slate-50 border border-slate-300 focus:border-royal-600 focus:bg-white resize-none placeholder:text-slate-400"
+            />
+
             <button
               type="button"
-              onClick={handleToggleMic}
-              aria-label={t.aiChat.micLabel}
-              className={[
-                'h-12 w-12 rounded-xl flex items-center justify-center shrink-0 border transition-colors',
-                listening
-                  ? 'bg-red-600 text-white border-red-600'
-                  : 'bg-slate-100 text-navy-900 border-slate-200 hover:bg-slate-200',
-              ].join(' ')}
+              disabled={!input.trim() || sending}
+              onClick={() => void handleSend()}
+              aria-label={t.aiChat.sendLabel}
+              className="h-12 w-12 rounded-xl bg-royal-600 hover:bg-royal-700 disabled:opacity-45 disabled:cursor-not-allowed text-white flex items-center justify-center shrink-0 transition-colors"
             >
-              {listening ? (
-                <MicOff className="h-5 w-5" aria-hidden="true" />
-              ) : (
-                <Mic className="h-5 w-5" aria-hidden="true" />
-              )}
+              <Send className="h-5 w-5" aria-hidden="true" />
             </button>
-          )}
-
-          <button
-            type="button"
-            disabled={!input.trim() || sending}
-            onClick={() => void handleSend()}
-            aria-label={t.aiChat.sendLabel}
-            className="h-12 w-12 rounded-xl bg-royal-600 hover:bg-royal-700 disabled:opacity-45 disabled:cursor-not-allowed text-white flex items-center justify-center shrink-0 transition-colors"
-          >
-            <Send className="h-5 w-5" aria-hidden="true" />
-          </button>
-        </div>
+          </div>
+        )}
       </Card>
+
+      <ConfirmationDialog
+        open={Boolean(pendingNav)}
+        title={language === 'or' ? 'ଅନ୍ୟ ପୃଷ୍ଠାକୁ ଯିବେ କି?' : 'Open this page?'}
+        description={
+          pendingNav
+            ? language === 'or'
+              ? `ଆପଣ "${pendingNav.label}" ପୃଷ୍ଠା ଖୋଲିବାକୁ ଚାହୁଁଛନ୍ତି କି?`
+              : `Do you want to open "${pendingNav.label}"?`
+            : ''
+        }
+        confirmLabel={t.common.confirm}
+        cancelLabel={t.common.cancel}
+        onConfirm={() => {
+          const target = pendingNav;
+          setPendingNav(null);
+          if (target) {
+            stopTts();
+            navigate(target.route);
+          }
+        }}
+        onCancel={() => setPendingNav(null)}
+      />
 
       <p className="text-[11px] text-center text-slate-500 px-2 leading-relaxed">
         {t.aiChat.disclaimer}

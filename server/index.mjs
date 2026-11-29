@@ -1650,6 +1650,7 @@ const server = http.createServer(async (req, res) => {
       const message = String(body.message || '').trim();
       const language = body.language === 'or' ? 'or' : 'en';
       const history = Array.isArray(body.history) ? body.history.slice(-8) : [];
+      const voiceAssistMode = Boolean(body.voiceAssistMode);
 
       if (!message) {
         return sendJson(req, res, 400, { code: 'invalid_request', error: 'Message is required' });
@@ -1674,6 +1675,7 @@ const server = http.createServer(async (req, res) => {
           history,
           shelters: db.shelters,
           alerts: db.alerts,
+          voiceAssistMode,
         });
         if (!aiResp.ok) {
         return sendJson(req, res, aiResp.statusCode || 502, {

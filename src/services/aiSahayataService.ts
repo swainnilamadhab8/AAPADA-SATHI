@@ -127,7 +127,8 @@ export function detectRelevantQuickActions(text: string): AiQuickActionId[] {
 export async function sendAiMessage(
   message: string,
   language: Language,
-  recentHistory: Array<{ role: 'user' | 'assistant'; text: string }>
+  recentHistory: Array<{ role: 'user' | 'assistant'; text: string }>,
+  voiceAssistMode = false
 ): Promise<SendAiResult> {
   const endpoint = getAiChatEndpoint();
   if (!endpoint) {
@@ -149,7 +150,8 @@ export async function sendAiMessage(
       body: JSON.stringify({
         message: message.trim(),
         language,
-        history: recentHistory.slice(-6),
+        history: recentHistory.slice(-8),
+        voiceAssistMode,
       }),
     });
 
