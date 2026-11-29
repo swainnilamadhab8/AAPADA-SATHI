@@ -25,6 +25,8 @@ export function NeedAssistancePage() {
   const [contacts, setContacts] = useState<VerifiedAssistanceContact[]>([]);
   const [backendConnected, setBackendConnected] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [location, setLocation] = useState<{ latitude: number; longitude: number; accuracy: number } | null>(null);
+  const [locationMessage, setLocationMessage] = useState('');
 
   const loadDirectory = useCallback(async () => {
     setLoading(true);
@@ -33,6 +35,41 @@ export function NeedAssistancePage() {
     setContacts(res.contacts);
     setLoading(false);
   }, []);
+
+  const getLocation = () => {
+    setLocationMessage(language === 'or' ? 'ଆପଣଙ୍କ ଅବସ୍ଥାନ ନିଆଯାଉଛି…' : 'Getting your location…');
+    if (!navigator.geolocation) {
+      setLocationMessage(language === 'or' ? 'ଏହି ଡିଭାଇସ୍‌ରେ ଅବସ୍ଥାନ ଉପଲବ୍ଧ ନାହିଁ। 112 କୁ କଲ୍ କରନ୍ତୁ ଏବଂ ନିଜ ଠିକଣା କୁହନ୍ତୁ।' : 'Location is unavailable on this device. Call 112 and tell them your location.');
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      ({ coords }) => {
+        setLocation({ latitude: coords.latitude, longitude: coords.longitude, accuracy: coords.accuracy });
+        setLocationMessage('');
+      },
+      () => setLocationMessage(language === 'or' ? 'ଅବସ୍ଥାନ ମିଳିଲା ନାହିଁ। ଅନୁମତି ଦିଅନ୍ତୁ କିମ୍ବା 112 କୁ କଲ୍ କରି ନିଜ ଠିକଣା କୁହନ୍ତୁ।' : 'Could not get location. Allow location access, or call 112 and tell them your location.'),
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 30000 }
+    );
+  };
+
+  const shareLocation = async () => {
+    if (!location) return;
+    const mapsUrl = `https://maps.google.com/?q=${location.latitude},${location.longitude}`;
+    const message = `I need emergency help. My location: ${location.latitude.toFixed(6)}, ${location.longitude.toFixed(6)} (accuracy about ${Math.round(location.accuracy)} m). Map: ${mapsUrl}`;
+    try {
+      if (navigator.share) {
+        await navigator.share({ title: 'My emergency location', text: message });
+      } else if (navigator.clipboard) {
+        await navigator.clipboard.writeText(message);
+        setLocationMessage(language === 'or' ? 'ଅବସ୍ଥାନ କପି ହୋଇଛି। 112 କୁ କଲ୍ କରି ପଠାନ୍ତୁ।' : 'Location copied. Call 112 and share it.');
+      } else {
+        setLocationMessage(language === 'or' ? 'ଏହି ଡିଭାଇସ୍‌ରେ ଅବସ୍ଥାନ ସେୟାର୍ କରିହେବ ନାହିଁ। 112 କୁ କଲ୍ କରନ୍ତୁ।' : 'This device cannot share the location. Call 112.');
+      }
+    } catch (error) {
+      if (error instanceof Error && error.name === 'AbortError') return;
+      setLocationMessage(language === 'or' ? 'ଅବସ୍ଥାନ ସେୟାର୍ ହୋଇନାହିଁ। ଦୟାକରି 112 କୁ କଲ୍ କରନ୍ତୁ।' : 'Location was not shared. Please call 112.');
+    }
+  };
 
   useEffect(() => {
     void loadDirectory();
@@ -97,6 +134,32 @@ export function NeedAssistancePage() {
         </div>
         <p className="text-sm text-slate-600 leading-relaxed">{t.assistanceDirectory.subtitle}</p>
       </div>
+
+      <Card className="space-y-3 border-red-200 bg-red-50/70">
+        <div>
+          <h2 className="text-base font-extrabold text-navy-900">{language === 'or' ? 'ତୁରନ୍ତ ସହାୟତା' : 'Get emergency help now'}</h2>
+          <p className="mt-1 text-xs leading-relaxed text-slate-700">{language === 'or' ? '112 କୁ ସିଧା କଲ୍ କରନ୍ତୁ। କର୍ମଚାରୀଙ୍କ ଅନୁମୋଦନ ଦରକାର ନାହିଁ।' : 'Call 112 directly. No staff approval or app form is needed.'}</p>
+        </div>
+        <a href="tel:112" className="w-full min-h-12 rounded-xl bg-red-600 px-4 py-3 text-center text-base font-bold text-white inline-flex items-center justify-center gap-2">
+          <PhoneCall className="h-5 w-5" aria-hidden="true" />
+          {language === 'or' ? '112 କୁ କଲ୍ କରନ୍ତୁ' : 'Call 112'}
+        </a>
+        <div className="flex flex-wrap gap-2 text-xs">
+          <a href="tel:108" className="rounded-lg border border-slate-300 bg-white px-3 py-2 font-semibold text-navy-900">{language === 'or' ? 'ଆମ୍ବୁଲାନ୍ସ 108' : 'Ambulance 108'}</a>
+          <a href="tel:1070" className="rounded-lg border border-slate-300 bg-white px-3 py-2 font-semibold text-navy-900">{language === 'or' ? 'ରାଜ୍ୟ ଦୁର୍ଯୋଗ ନିୟନ୍ତ୍ରଣ କକ୍ଷ 1070' : 'State Disaster Control Room 1070'}</a>
+        </div>
+        <div className="space-y-2 rounded-xl border border-slate-200 bg-white p-3">
+          <p className="text-xs leading-relaxed text-slate-700">{language === 'or' ? 'GPS ଅବସ୍ଥାନ ଇଚ୍ଛାଧୀନ। ଅନୁମତି ଦେଲେ ଆପ୍ ଅବସ୍ଥାନ ଦେଖାଇବ। ଆପ୍ ଏହାକୁ 112 କୁ ସ୍ୱୟଂଚାଳିତ ଭାବେ ପଠାଏ ନାହିଁ। କଲ୍ କରି ଅବସ୍ଥାନ କୁହନ୍ତୁ କିମ୍ବା ନିଜେ ସେୟାର୍ କରନ୍ତୁ।' : 'GPS location is optional. If you allow it, the app shows your coordinates. It does not send them to 112 automatically. Call 112 and read out the coordinates, or choose to share them yourself.'}</p>
+          <Button variant="secondary" onClick={getLocation}>{language === 'or' ? 'ମୋ ଅବସ୍ଥାନ ନିଅନ୍ତୁ' : 'Get my location'}</Button>
+          {location && (
+            <>
+              <p className="break-all text-xs text-slate-700">{location.latitude.toFixed(6)}, {location.longitude.toFixed(6)} · ±{Math.round(location.accuracy)} m</p>
+              <Button onClick={() => void shareLocation()}>{language === 'or' ? 'ଅବସ୍ଥାନ ସେୟାର୍ କରନ୍ତୁ' : 'Share location'}</Button>
+            </>
+          )}
+          {locationMessage && <p role="status" className="text-xs text-slate-700">{locationMessage}</p>}
+        </div>
+      </Card>
 
       {loading ? (
         <LoadingState />
