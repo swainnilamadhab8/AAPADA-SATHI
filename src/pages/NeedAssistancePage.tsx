@@ -116,7 +116,7 @@ export function NeedAssistancePage() {
       {loading ? (
         <LoadingState />
       ) : (
-        <div className="grid grid-cols-2 gap-3">
+        <div className="space-y-3">
           {categories.map((cat) => {
             const Icon = cat.icon;
             const isSelected = selectedCategory === cat.id;
@@ -126,24 +126,23 @@ export function NeedAssistancePage() {
                 type="button"
                 onClick={() => setSelectedCategory(cat.id)}
                 className={[
-                  'aspect-square w-full rounded-2xl border p-3 transition-all flex flex-col items-center justify-center gap-2 text-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-royal-600 focus-visible:ring-offset-2',
+                  'w-full rounded-2xl border p-4 text-left transition-colors flex items-start gap-3.5',
                   isSelected
-                    ? 'bg-royal-50 border-royal-600 shadow-md'
-                    : 'bg-white border-slate-200 shadow-card hover:border-royal-400 hover:shadow-md',
+                    ? 'bg-royal-50/70 border-royal-600 shadow-sm'
+                    : 'bg-white border-slate-200 shadow-card hover:border-royal-600',
                 ].join(' ')}
-                aria-pressed={isSelected}
               >
                 <div
                   className={[
-                    'h-12 w-12 rounded-2xl flex items-center justify-center shrink-0',
-                    isSelected ? 'bg-royal-600 text-white' : 'bg-royal-50 text-royal-700',
+                    'h-11 w-11 rounded-xl flex items-center justify-center shrink-0',
+                    isSelected ? 'bg-royal-600 text-white' : 'bg-slate-100 text-navy-900',
                   ].join(' ')}
                 >
-                  <Icon className="h-6 w-6" strokeWidth={2.2} aria-hidden="true" />
+                  <Icon className="h-6 w-6" aria-hidden="true" />
                 </div>
                 <div className="min-w-0 space-y-1">
-                  <h2 className="text-sm font-bold leading-tight text-navy-900">{cat.title}</h2>
-                  <p className="line-clamp-3 text-[11px] leading-snug text-slate-600">{cat.desc}</p>
+                  <h2 className="text-base font-bold text-navy-900">{cat.title}</h2>
+                  <p className="text-xs text-slate-600 leading-relaxed">{cat.desc}</p>
                 </div>
               </button>
             );
