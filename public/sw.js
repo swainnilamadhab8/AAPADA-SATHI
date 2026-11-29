@@ -1,9 +1,30 @@
-const CACHE_NAME = 'odc-citizen-shell-v1';
-const SHELL_URLS = ['/', '/index.html'];
+const CACHE_NAME = 'odc-citizen-shell-v2';
+
+async function cacheAppShell() {
+  const cache = await caches.open(CACHE_NAME);
+  const response = await fetch('/index.html', { cache: 'reload' });
+  if (!response.ok) throw new Error('Could not download the app shell');
+
+  const html = await response.clone().text();
+  await cache.put('/index.html', response.clone());
+  await cache.put('/', response.clone());
+
+  // Vite puts the app's starting JavaScript and CSS in /assets. Save them
+  // during installation, before the browser goes offline.
+  const assetUrls = [...html.matchAll(/(?:src|href)=["']([^"']+)["']/g)]
+    .map((match) => match[1])
+    .filter((path) => path.startsWith('/assets/'));
+
+  await Promise.all(
+    [...new Set(assetUrls)].map((path) =>
+      cache.add(path).catch(() => {})
+    )
+  );
+}
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(SHELL_URLS)).catch(() => {})
+    cacheAppShell().catch(() => {})
   );
   self.skipWaiting();
 });
