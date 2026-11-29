@@ -1,4 +1,5 @@
-const CACHE_NAME = 'odc-citizen-shell-v2';
+const CACHE_NAME = 'odc-citizen-shell-v3';
+const PRECACHE_URLS = [];
 
 async function cacheAppShell() {
   const cache = await caches.open(CACHE_NAME);
@@ -8,6 +9,11 @@ async function cacheAppShell() {
   const html = await response.clone().text();
   await cache.put('/index.html', response.clone());
   await cache.put('/', response.clone());
+
+  // Include every built feature chunk so lazy-loaded screens can open offline.
+  await Promise.all(
+    PRECACHE_URLS.map((path) => cache.add(path).catch(() => {}))
+  );
 
   // Vite puts the app's starting JavaScript and CSS in /assets. Save them
   // during installation, before the browser goes offline.
