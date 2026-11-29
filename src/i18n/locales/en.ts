@@ -853,6 +853,8 @@ export const en: TranslationDictionary = {
     aiUnavailableMsg:
       'The AI Sahayata backend service is not connected in this environment yet. You can use the quick shortcuts below to access platform features directly.',
     rateLimitedMsg: 'Too many requests right now. Please wait a moment and try again.',
+    invalidApiKeyMsg: 'Gemini could not authenticate. The project administrator should check the server API key.',
+    modelUnavailableMsg: 'The selected Gemini model is not available to this server key. Please contact the project administrator.',
     timeoutMsg: 'The response took too long on this connection. Please try again.',
     networkErrorMsg: 'Could not reach AI Sahayata. Please check your internet and retry.',
     disclaimer:

@@ -145,7 +145,7 @@ export function AiSahayataPage() {
     const isEmergency = detectEmergencyKeywords(text);
     const detectedActions = detectRelevantQuickActions(text);
 
-    if (!isOnline || !hasAiEndpoint) {
+    if (!isOnline) {
       const matched = searchOfflineGuidance(text, language);
       const primary = matched[0] ?? OFFLINE_AI_TOPICS[0];
       setSending(false);
@@ -169,7 +169,10 @@ export function AiSahayataPage() {
     const result = await sendAiMessage(
       text,
       language,
-      nextHistory.map((m) => ({ role: m.role, text: m.text }))
+      messages
+        .filter((m) => m.status !== 'error')
+        .slice(-8)
+        .map((m) => ({ role: m.role, text: m.text }))
     );
 
     setSending(false);
@@ -196,20 +199,27 @@ export function AiSahayataPage() {
       return;
     }
 
-    // Fallback to offline guidance instead of showing a broken chatbot
-    const matched = searchOfflineGuidance(text, language);
-    const primary = matched[0] ?? OFFLINE_AI_TOPICS[0];
+    const errorText =
+      result.reason === 'invalid_api_key'
+        ? t.aiChat.invalidApiKeyMsg
+        : result.reason === 'quota_exceeded' || result.reason === 'rate_limited'
+          ? t.aiChat.rateLimitedMsg
+          : result.reason === 'timeout'
+            ? t.aiChat.timeoutMsg
+            : result.reason === 'model_unavailable'
+              ? t.aiChat.modelUnavailableMsg
+              : result.reason === 'ai_unavailable'
+                ? t.aiChat.aiUnavailableMsg
+                : t.aiChat.networkErrorMsg;
     setMessages((prev) => [
       ...prev,
       {
         id: `a-${Date.now()}`,
         role: 'assistant',
-        text: formatOfflineTopicReply(primary, language),
+        text: errorText,
         timestamp: formatTime(),
-        status: 'sent',
-        sourceName: language === 'or' ? 'ଅଫଲାଇନ୍ ସୁରକ୍ଷା ଗାଇଡ୍' : 'Offline Safety Fallback',
-        quickActions:
-          primary.quickActions.length > 0 ? primary.quickActions : detectedActions,
+        status: 'error',
+        quickActions: detectedActions,
         isEmergencyGuidance: isEmergency,
       },
     ]);

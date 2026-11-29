@@ -298,6 +298,44 @@ export async function verifyPhotoWithAi({
   };
 }
 
+export class GeminiChatError extends Error {
+  constructor(code) {
+    super(code);
+    this.name = 'GeminiChatError';
+    this.code = code;
+  }
+}
+
+export const GEMINI_CHAT_MODEL = process.env.GEMINI_CHAT_MODEL?.trim() || 'gemini-3.5-flash-lite';
+
+function normalizeGeminiHistory(history, currentMessage) {
+  const cleaned = (Array.isArray(history) ? history : [])
+    .filter(
+      (item) =>
+        item &&
+        (item.role === 'user' || item.role === 'assistant' || item.role === 'model') &&
+        typeof item.text === 'string' &&
+        item.text.trim().length > 0
+    )
+    .map((item) => ({
+      role: item.role === 'assistant' || item.role === 'model' ? 'model' : 'user',
+      parts: [{ text: item.text.trim() }],
+    }));
+
+  // Avoid duplicating the current user message if the caller already appended it to history
+  const last = cleaned[cleaned.length - 1];
+  if (last && last.role === 'user' && last.parts[0].text === currentMessage) {
+    cleaned.pop();
+  }
+
+  const windowed = cleaned.slice(-8);
+  while (windowed.length > 0 && windowed[0].role === 'model') {
+    windowed.shift();
+  }
+  windowed.push({ role: 'user', parts: [{ text: currentMessage }] });
+  return windowed;
+}
+
 export async function generateAiSahayataReply({
   message,
   language = 'en',
@@ -305,9 +343,18 @@ export async function generateAiSahayataReply({
   shelters = [],
   alerts = [],
 }) {
-  const apiKey = process.env.GEMINI_API_KEY;
-  const isOr = language === 'or';
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!apiKey) {
+    return {
+      ok: false,
+      statusCode: 500,
+      code: 'missing_api_key',
+      error: 'Gemini API key is not configured on the backend server.',
+    };
+  }
 
+  const cleanMessage = String(message || '').trim();
+  const isOr = language === 'or';
   const openShelters = shelters.filter((s) => s.status !== 'full');
   const shelterSummary = openShelters
     .slice(0, 3)
@@ -318,107 +365,85 @@ export async function generateAiSahayataReply({
     .map((a) => (isOr ? a.titleOr || a.title : a.title))
     .join('; ');
 
-  if (apiKey && apiKey.trim()) {
-    try {
-      const systemText = `You are AI Sahayata, the official citizen disaster-support assistant for Odisha Disaster Connect (OSDMA).
+  const systemText = `You are AI Sahayata, the citizen disaster-support assistant for Odisha Disaster Connect.
 Respond in ${isOr ? 'simple, clear Odia (ଓଡ଼ିଆ)' : 'simple, clear English'}.
-Be calm, practical, concise (under 110 words), and accurate for rural/elderly citizens.
-Live context from Odisha Disaster Connect database:
+Use the conversation history to answer follow-up questions accurately.
+Be calm, practical, concise (under 130 words), and easy to read for rural and elderly citizens.
+Current app context:
 - Active alerts: ${alertSummary || 'None'}
-- Available shelters: ${shelterSummary || 'Check Shelters page'}
+- Open shelters (${openShelters.length}): ${shelterSummary || 'Check the Shelters page'}
 - Emergency numbers: 112 (Emergency), 1070 (State Helpline), 1077 (District Helpline), 108 (Ambulance).
-Never invent shelters or fake approvals.`;
+Never invent shelters, official orders, or aid approvals.`;
 
-      const contents = [
-        ...history.slice(-4).map((h) => ({
-          role: h.role === 'assistant' ? 'model' : 'user',
-          parts: [{ text: h.text }],
-        })),
-        { role: 'user', parts: [{ text: message }] },
-      ];
+  const contents = normalizeGeminiHistory(history, cleanMessage);
+  const model = process.env.GEMINI_CHAT_MODEL?.trim() || GEMINI_CHAT_MODEL;
+  const configuredTimeout = Number(process.env.GEMINI_CHAT_TIMEOUT_MS || 45000);
+  const timeoutMs = Number.isFinite(configuredTimeout)
+    ? Math.max(5000, Math.min(configuredTimeout, 60000))
+    : 45000;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
 
-      const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(
-          apiKey.trim()
-        )}`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            systemInstruction: { parts: [{ text: systemText }] },
-            contents,
-            generationConfig: { temperature: 0.3, maxOutputTokens: 300 },
-          }),
-        }
-      );
-
-      if (res.ok) {
-        const data = await res.json();
-        const reply = data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
-        if (reply) {
-          return {
-            reply,
-            sourceName: 'AI Sahayata (Gemini + OSDMA Live Context)',
-            sourceUpdatedAt: new Date().toISOString(),
-          };
-        }
+  try {
+    const response = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey,
+        },
+        signal: controller.signal,
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: systemText }] },
+          contents,
+          generationConfig: {
+            temperature: 0.35,
+            maxOutputTokens: 1200,
+          },
+        }),
       }
-    } catch {
-      // Fall through to deterministic disaster assistant
+    );
+
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const apiStatus = String(data?.error?.status || '');
+      const apiMessage = String(data?.error?.message || '');
+      if (response.status === 401 || response.status === 403 || apiStatus === 'API_KEY_INVALID') {
+        return { ok: false, statusCode: 401, code: 'invalid_api_key' };
+      }
+      if (response.status === 429 || apiStatus === 'RESOURCE_EXHAUSTED') {
+        return { ok: false, statusCode: 429, code: 'quota_exceeded' };
+      }
+      if (response.status === 404) {
+        return { ok: false, statusCode: 503, code: 'model_unavailable' };
+      }
+      if (/API_KEY_INVALID|API key not valid/i.test(apiMessage)) {
+        return { ok: false, statusCode: 401, code: 'invalid_api_key' };
+      }
+      return { ok: false, statusCode: 502, code: 'upstream_error' };
     }
+
+    const reply = (data?.candidates?.[0]?.content?.parts || [])
+      .filter((part) => typeof part?.text === 'string' && !part.thought)
+      .map((part) => part.text)
+      .join('')
+      .trim();
+    if (!reply) return { ok: false, statusCode: 502, code: 'empty_response' };
+
+    return {
+      ok: true,
+      reply,
+      model,
+      sourceName: `Gemini (${model})`,
+      sourceUpdatedAt: new Date().toISOString(),
+    };
+  } catch (error) {
+    if (error instanceof Error && error.name === 'AbortError') {
+      return { ok: false, statusCode: 504, code: 'timeout' };
+    }
+    return { ok: false, statusCode: 502, code: 'network_error' };
+  } finally {
+    clearTimeout(timer);
   }
-
-  const lower = message.toLowerCase();
-  const quickActions = [];
-
-  if (/shelter|stay|evacuate|ଆଶ୍ରୟ|ରହିବା/.test(lower)) {
-    quickActions.push('shelters', 'emergency_map');
-    const reply = isOr
-      ? `ବର୍ତ୍ତମାନ ${openShelters.length}ଟି ଆଶ୍ରୟସ୍ଥଳୀରେ ସ୍ଥାନ ଉପଲବ୍ଧ ଅଛି: ${shelterSummary || 'ଆଶ୍ରୟସ୍ଥଳୀ ତାଲିକା ଦେଖନ୍ତୁ'}। ଜରୁରୀ ହେଲେ ୧୧୨ କିମ୍ବା ୧୦୭୦ କୁ କଲ୍ କରନ୍ତୁ।`
-      : `There are currently ${openShelters.length} shelters with space available: ${shelterSummary || 'open the Shelters screen to view details'}. Keep medicines, drinking water, and ID cards with you.`;
-    return { reply, sourceName: 'OSDMA Live Shelter Directory', sourceUpdatedAt: new Date().toISOString(), quickActions };
-  }
-
-  if (/cyclone|storm|wind|rain|ବାତ୍ୟା|ଝଡ଼|ପବନ/.test(lower)) {
-    quickActions.push('alerts', 'shelters');
-    const reply = isOr
-      ? `ବାତ୍ୟା ସମୟରେ: ୧) ପକ୍କା ଘର କିମ୍ବା ନିକଟସ୍ଥ ବାତ୍ୟା ଆଶ୍ରୟସ୍ଥଳୀ ଭିତରେ ରୁହନ୍ତୁ। ୨) ଝରକା ବନ୍ଦ ରଖନ୍ତୁ ଓ ବିଦ୍ୟୁତ୍ ମେନ୍ ସ୍ୱିଚ୍ ବନ୍ଦ କରନ୍ତୁ। ୩) ଭଙ୍ଗା ବିଦ୍ୟୁତ୍ ତାର କିମ୍ବା ଗଛ ପାଖକୁ ଯାଆନ୍ତୁ ନାହିଁ। ସକ୍ରିୟ ସତର୍କତା: ${alertSummary || 'ଆଲର୍ଟ ଦେଖନ୍ତୁ'}। ଜରୁରୀ ସାହାଯ୍ୟ: ୧୧୨ / ୧୦୭୦।`
-      : `During a cyclone: 1) Stay indoors in a pucca building or move to the nearest cyclone shelter. 2) Switch off mains power/gas if flooding starts and stay away from glass windows. 3) Never touch fallen electric poles or wires. Active alerts: ${alertSummary || 'check Alerts'}. Emergency: 112 / 1070.`;
-    return { reply, sourceName: 'OSDMA Cyclone Safety Protocol', sourceUpdatedAt: new Date().toISOString(), quickActions };
-  }
-
-  if (/flood|water|drown|snake|ବନ୍ୟା|ପାଣି/.test(lower)) {
-    quickActions.push('need_assistance', 'alerts');
-    const reply = isOr
-      ? `ବନ୍ୟା ସମୟରେ: ବନ୍ୟା ପାଣିରେ ଚାଲନ୍ତୁ ନାହିଁ କିମ୍ବା ଗାଡ଼ି ଚଳାନ୍ତୁ ନାହିଁ। ପିଇବା ପାଣି ଫୁଟାଇ ବ୍ୟବହାର କରନ୍ତୁ। ସାପ କାମୁଡ଼ିଲେ କିମ୍ବା ପାଣିରେ ଫସିଲେ ତୁରନ୍ତ ୧୦୮ କିମ୍ବା ୧୧୨ କୁ କଲ୍ କରନ୍ତୁ।`
-      : `During floods: Never walk or drive through moving floodwater. Boil drinking water and keep away from submerged electric poles. If trapped or in medical danger, call 112 or 108 immediately.`;
-    return { reply, sourceName: 'OSDMA Flood Safety Protocol', sourceUpdatedAt: new Date().toISOString(), quickActions };
-  }
-
-  if (/damage|pole|tree|road|photo|report|କ୍ଷତି|ଫଟୋ|ଖୁଣ୍ଟ|ଗଛ/.test(lower)) {
-    quickActions.push('report_damage', 'my_reports');
-    const reply = isOr
-      ? `କ୍ଷତି ରିପୋର୍ଟ କରିବାକୁ "Report" ଟ୍ୟାବ୍ ଖୋଲନ୍ତୁ। ଆପଣ ଫଟୋ ଅପଲୋଡ୍ କଲେ ଆମର AI ଫଟୋ ଯାଞ୍ଚ କରି ତୁରନ୍ତ ଉପଯୁକ୍ତ ବିଭାଗ (ଯଥା: ବିଦ୍ୟୁତ୍, ବନ/ODRAF, PWD ରାସ୍ତା) କୁ ପଠାଇଦେବ।`
-      : `Open "Report" to submit damage with a photo. Our AI verifies the uploaded photo for clarity and damage type, then automatically routes it to the appropriate department (TPCODL Energy, Forest/ODRAF, PWD Roads, or WATCO).`;
-    return { reply, sourceName: 'AI Damage Triage System', sourceUpdatedAt: new Date().toISOString(), quickActions };
-  }
-
-  if (/missing|family|lost|ନିଖୋଜ|ପରିବାର/.test(lower)) {
-    quickActions.push('missing_person', 'my_reports');
-    const reply = isOr
-      ? `ନିଖୋଜ ବ୍ୟକ୍ତିଙ୍କ ରିପୋର୍ଟ କରିବାକୁ "Missing Person" ପୃଷ୍ଠାରେ ଲଗଇନ୍ କରି ଶେଷ ଜଣାଶୁଣା ସ୍ଥାନ ଓ ବିବରଣୀ ଦିଅନ୍ତୁ। ଆପଣଙ୍କ ତଥ୍ୟ କେବଳ ଅଧିକୃତ ଉଦ୍ଧାରକାରୀଙ୍କ ପାଇଁ ସୁରକ୍ଷିତ ରହେ।`
-      : `Sign in and open Missing Person Reporting to submit the person's details and last known location. Your report stays private and is shared only with authorized rescue coordinators.`;
-    return { reply, sourceName: 'Family Reconnection Desk', sourceUpdatedAt: new Date().toISOString(), quickActions };
-  }
-
-  quickActions.push('alerts', 'shelters', 'report_damage');
-  const fallbackReply = isOr
-    ? `ନମସ୍କାର! ମୁଁ AI ସହାୟତା। ଆପଣ ବାତ୍ୟା/ବନ୍ୟା ସୁରକ୍ଷା, ନିକଟସ୍ଥ ଆଶ୍ରୟସ୍ଥଳୀ (${openShelters.length}ଟି ଖୋଲା ଅଛି), କ୍ଷତି ରିପୋର୍ଟ କିମ୍ବା ଜରୁରୀ ସହାୟତା (୧୧୨ / ୧୦୭୦) ବିଷୟରେ ପଚାରିପାରିବେ।`
-    : `Hello! I am AI Sahayata. Ask me about cyclone/flood safety, open shelters (${openShelters.length} currently available), AI-verified damage reporting, relief guidance, or call 112 / 1070 for immediate rescue.`;
-  return {
-    reply: fallbackReply,
-    sourceName: 'OSDMA Citizen Assistant',
-    sourceUpdatedAt: new Date().toISOString(),
-    quickActions,
-  };
 }

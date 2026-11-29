@@ -5,7 +5,13 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import './env.mjs';
 import { assessAiImageAuthenticity } from './aiAuthenticityDetector.mjs';
-import { generateAiSahayataReply, resolveDepartment, verifyPhotoWithAi } from './aiEngine.mjs';
+import {
+  GEMINI_CHAT_MODEL,
+  GeminiChatError,
+  generateAiSahayataReply,
+  resolveDepartment,
+  verifyPhotoWithAi,
+} from './aiEngine.mjs';
 import { PROTOTYPE_ODISHA_LOCATIONS } from './locationsData.mjs';
 import { parseMultipart } from './multipart.mjs';
 import { hashPassword, loadDb, saveDb, verifyPassword } from './store.mjs';
@@ -275,7 +281,8 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'GET' && pathname === '/api/health') {
       return sendJson(req, res, 200, {
         ok: true,
-        aiMode: process.env.GEMINI_API_KEY?.trim() ? 'gemini-2.5-flash' : 'not-configured',
+        aiMode: process.env.GEMINI_API_KEY?.trim() ? GEMINI_CHAT_MODEL : 'not-configured',
+        aiChatConfigured: Boolean(process.env.GEMINI_API_KEY?.trim()),
         aiVisionConfigured: Boolean(process.env.GEMINI_API_KEY?.trim()),
         aiImageDetectorConfigured: Boolean(process.env.LOCAL_AI_DETECTOR_URL?.trim()),
         time: new Date().toISOString(),
@@ -1609,20 +1616,66 @@ const server = http.createServer(async (req, res) => {
       const body = await readJsonBody(req);
       const message = String(body.message || '').trim();
       const language = body.language === 'or' ? 'or' : 'en';
-      const history = Array.isArray(body.history) ? body.history : [];
+      const history = Array.isArray(body.history) ? body.history.slice(-8) : [];
 
       if (!message) {
-        return sendJson(req, res, 400, { error: 'Message is required' });
+        return sendJson(req, res, 400, { code: 'invalid_request', error: 'Message is required' });
+      }
+      if (message.length > 2000) {
+        return sendJson(req, res, 400, { code: 'message_too_long', error: 'Message is too long' });
+      }
+      if (!process.env.GEMINI_API_KEY?.trim()) {
+        return sendJson(req, res, 503, { code: 'not_configured', error: 'AI Sahayata is not configured' });
       }
 
-      const aiResp = await generateAiSahayataReply({
-        message,
-        language,
-        history,
-        shelters: db.shelters,
-        alerts: db.alerts,
+      const forwardedFor = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+      const clientKey = forwardedFor || req.socket.remoteAddress || 'unknown';
+      if (!checkRateLimit(`ai-chat:${clientKey}`, 20, 60 * 1000)) {
+        return sendJson(req, res, 429, { code: 'rate_limited', error: 'Too many chat requests' });
+      }
+
+      try {
+        const aiResp = await generateAiSahayataReply({
+          message,
+          language,
+          history,
+          shelters: db.shelters,
+          alerts: db.alerts,
+        });
+        if (!aiResp.ok) {
+        return sendJson(req, res, aiResp.statusCode || 502, {
+          error: aiResp.error || 'AI service unavailable',
+          code: aiResp.code || 'ai_unavailable',
+        });
+      }
+      return sendJson(req, res, 200, {
+        reply: aiResp.reply,
+        modelName: aiResp.model,
+        sourceName: aiResp.sourceName,
+        sourceUpdatedAt: aiResp.sourceUpdatedAt,
       });
-      return sendJson(req, res, 200, aiResp);
+      } catch (error) {
+        const code = error instanceof GeminiChatError ? error.code : 'upstream_error';
+        const statusCode =
+          code === 'quota_exceeded' || code === 'rate_limited' ? 429 :
+          code === 'timeout' ? 504 :
+          code === 'not_configured' || code === 'invalid_api_key' || code === 'model_unavailable' ? 503 :
+          502;
+        const publicErrors = {
+          not_configured: 'AI Sahayata is not configured',
+          invalid_api_key: 'Gemini authentication failed',
+          quota_exceeded: 'Gemini usage limit reached',
+          model_unavailable: 'The configured Gemini model is unavailable to this API key',
+          timeout: 'Gemini did not respond before the timeout',
+          network_error: 'Could not connect to Gemini',
+          empty_response: 'Gemini returned no text',
+          upstream_error: 'Gemini request failed',
+        };
+        return sendJson(req, res, statusCode, {
+          code,
+          error: publicErrors[code] || publicErrors.upstream_error,
+        });
+      }
     }
 
     // Assistance Requests

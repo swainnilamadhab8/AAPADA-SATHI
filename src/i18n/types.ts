@@ -810,6 +810,8 @@ export interface TranslationDictionary {
     emergencyCallBtn: string;
     aiUnavailableMsg: string;
     rateLimitedMsg: string;
+    invalidApiKeyMsg: string;
+    modelUnavailableMsg: string;
     timeoutMsg: string;
     networkErrorMsg: string;
     disclaimer: string;

@@ -29,9 +29,21 @@ export type SendAiResult =
       reply: string;
       sourceName?: string;
       sourceUpdatedAt?: string;
+      modelName?: string;
       quickActions?: AiQuickActionId[];
     }
-  | { ok: false; reason: 'ai_unavailable' | 'rate_limited' | 'timeout' | 'network_error' };
+  | {
+      ok: false;
+      reason:
+        | 'ai_unavailable'
+        | 'rate_limited'
+        | 'quota_exceeded'
+        | 'timeout'
+        | 'network_error'
+        | 'invalid_api_key'
+        | 'model_unavailable'
+        | 'upstream_error';
+    };
 
 export function getAiChatEndpoint(): string | null {
   const custom = import.meta.env.VITE_AI_CHAT_API_URL as string | undefined;
@@ -123,7 +135,7 @@ export async function sendAiMessage(
   }
 
   const controller = new AbortController();
-  const timeoutId = window.setTimeout(() => controller.abort(), 15000);
+  const timeoutId = window.setTimeout(() => controller.abort(), 50000);
 
   try {
     const response = await fetch(endpoint, {
@@ -141,19 +153,31 @@ export async function sendAiMessage(
       }),
     });
 
-    if (response.status === 429) {
-      return { ok: false, reason: 'rate_limited' };
-    }
-    if (!response.ok) {
-      return { ok: false, reason: 'network_error' };
-    }
-
-    const data = (await response.json()) as {
+    const data = (await response.json().catch(() => ({}))) as {
+      code?: string;
       reply?: string;
       sourceName?: string;
       sourceUpdatedAt?: string;
+      modelName?: string;
       quickActions?: AiQuickActionId[];
     };
+
+    if (!response.ok) {
+      const knownReasons = [
+        'ai_unavailable',
+        'rate_limited',
+        'quota_exceeded',
+        'timeout',
+        'network_error',
+        'invalid_api_key',
+        'model_unavailable',
+        'upstream_error',
+      ] as const;
+      const reason = knownReasons.find((candidate) => candidate === data.code);
+      if (reason) return { ok: false, reason };
+      if (response.status === 429) return { ok: false, reason: 'rate_limited' };
+      return { ok: false, reason: 'network_error' };
+    }
 
     if (!data.reply || !data.reply.trim()) {
       return { ok: false, reason: 'network_error' };
@@ -164,6 +188,7 @@ export async function sendAiMessage(
       reply: data.reply,
       sourceName: data.sourceName,
       sourceUpdatedAt: data.sourceUpdatedAt,
+      modelName: data.modelName,
       quickActions: data.quickActions,
     };
   } catch (err) {
