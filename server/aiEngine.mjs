@@ -515,3 +515,157 @@ Never invent shelters, official orders, or aid approvals.`;
     clearTimeout(timer);
   }
 }
+
+export async function transcribeAndNormalizeVoice({
+  audioBase64,
+  mimeType = 'audio/webm',
+  rawText,
+  targetLanguage = 'en',
+}) {
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!apiKey) {
+    return {
+      ok: false,
+      statusCode: 503,
+      code: 'ai_unavailable',
+      error: 'Voice transcription provider key is not configured on the backend server.',
+    };
+  }
+
+  const isOr = targetLanguage === 'or';
+  const cleanRawText = typeof rawText === 'string' ? rawText.trim() : '';
+  if (!audioBase64 && !cleanRawText) {
+    return {
+      ok: false,
+      statusCode: 400,
+      code: 'no_speech',
+      error: 'No audio or speech text provided.',
+    };
+  }
+
+  const systemPrompt = `You are a speech recognition and language normalization engine for Odisha Disaster Connect.
+The speaker may speak Odia (including regional coastal/western/southern Odisha accents), English, or mixed Odia-English.
+Target output language: ${isOr ? 'Odia in standard Odia Unicode script (ଓଡ଼ିଆ) — NEVER Romanized Odia' : 'clear, natural English'}.
+
+Tasks:
+1. Transcribe the spoken words accurately (or normalize the provided raw speech text).
+2. Fix obvious speech-to-text errors using disaster-relief context (locations in Odisha, flood, cyclone, shelter, damage, missing person, volunteer tasks).
+3. Translate/convert the intended meaning into ${isOr ? 'natural, readable Odia Unicode script (ଓଡ଼ିଆ)' : 'clear, natural English'} without blind literal word-by-word translation.
+4. If the audio contains only silence, background noise, or no intelligible speech, set hasSpeech to false and leave transcript empty.
+
+Respond ONLY with valid JSON:
+{
+  "hasSpeech": boolean,
+  "detectedLanguage": "or" | "en" | "mixed",
+  "rawTranscript": "string",
+  "transcript": "string"
+}`;
+
+  const parts = [];
+  if (audioBase64) {
+    parts.push({
+      inlineData: {
+        mimeType: String(mimeType || 'audio/webm').split(';')[0],
+        data: audioBase64,
+      },
+    });
+    parts.push({
+      text: `Listen carefully to this audio and output JSON in ${isOr ? 'Odia Unicode script' : 'English'}.`,
+    });
+  } else {
+    parts.push({
+      text: `Normalize and convert this speech transcript into ${isOr ? 'Odia Unicode script' : 'English'}:\n"${cleanRawText}"`,
+    });
+  }
+
+  const model = process.env.GEMINI_VOICE_MODEL?.trim() || process.env.GEMINI_CHAT_MODEL?.trim() || GEMINI_CHAT_MODEL;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 40000);
+
+  try {
+    const response = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey,
+        },
+        signal: controller.signal,
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: systemPrompt }] },
+          contents: [{ role: 'user', parts }],
+          generationConfig: {
+            temperature: 0.1,
+            maxOutputTokens: 800,
+            responseMimeType: 'application/json',
+          },
+        }),
+      }
+    );
+
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const apiStatus = String(data?.error?.status || '');
+      const apiMessage = String(data?.error?.message || '');
+      if (
+        response.status === 401 ||
+        response.status === 403 ||
+        apiStatus === 'API_KEY_INVALID' ||
+        /API_KEY_INVALID|API key not valid/i.test(apiMessage)
+      ) {
+        return { ok: false, statusCode: 401, code: 'invalid_api_key', error: 'Invalid API key.' };
+      }
+      if (response.status === 429 || apiStatus === 'RESOURCE_EXHAUSTED') {
+        return { ok: false, statusCode: 429, code: 'rate_limited', error: 'Rate limit reached.' };
+      }
+      return { ok: false, statusCode: 502, code: 'upstream_error', error: 'Voice provider error.' };
+    }
+
+    const rawJson = (data?.candidates?.[0]?.content?.parts || [])
+      .filter((p) => typeof p?.text === 'string' && !p.thought)
+      .map((p) => p.text)
+      .join('')
+      .trim();
+
+    let parsed = null;
+    try {
+      const cleaned = rawJson.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
+      parsed = JSON.parse(cleaned);
+    } catch {
+      if (rawJson) {
+        parsed = {
+          hasSpeech: true,
+          detectedLanguage: isOr ? 'or' : 'en',
+          rawTranscript: rawJson,
+          transcript: rawJson,
+        };
+      }
+    }
+
+    if (!parsed || !parsed.hasSpeech || !String(parsed.transcript || '').trim()) {
+      return {
+        ok: false,
+        statusCode: 422,
+        code: 'no_speech',
+        error: 'No clear speech was detected in the recording.',
+      };
+    }
+
+    return {
+      ok: true,
+      transcript: String(parsed.transcript).trim(),
+      rawTranscript: String(parsed.rawTranscript || parsed.transcript).trim(),
+      detectedLanguage: parsed.detectedLanguage || (isOr ? 'or' : 'en'),
+      targetLanguage,
+      provider: `Gemini (${model})`,
+    };
+  } catch (error) {
+    if (error instanceof Error && error.name === 'AbortError') {
+      return { ok: false, statusCode: 504, code: 'timeout', error: 'Voice transcription timed out.' };
+    }
+    return { ok: false, statusCode: 502, code: 'network_error', error: 'Voice network error.' };
+  } finally {
+    clearTimeout(timer);
+  }
+}

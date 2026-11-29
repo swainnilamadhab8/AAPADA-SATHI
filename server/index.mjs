@@ -11,6 +11,7 @@ import {
   generateAiSahayataReply,
   isEmergencyPhotoAccepted,
   resolveDepartment,
+  transcribeAndNormalizeVoice,
   verifyPhotoWithAi,
 } from './aiEngine.mjs';
 import { PROTOTYPE_ODISHA_LOCATIONS } from './locationsData.mjs';
@@ -224,16 +225,42 @@ function getSessionToken(req) {
   return getNamedCookie(req, SESSION_COOKIE);
 }
 
+const VOLUNTEER_SESSION_COOKIE = 'odc_volunteer_session';
+const VOLUNTEER_PROOFS_DIR = path.join(__dirname, 'uploads', 'volunteer-proofs');
+
 function getSessionUser(req, db) {
   const token = getSessionToken(req);
   if (!token || revokedSessionTokens.has(token)) return null;
   const payload = verifySession(token);
-  if (!payload || payload.portal === 'staff') return null;
+  if (!payload || payload.portal === 'staff' || payload.portal === 'volunteer') return null;
   if (payload.exp && Date.now() > payload.exp) return null;
   const user = db.users.find((u) => u.id === payload.id);
   if (!user) return null;
   if ((user.sessionVersion || 1) !== (payload.sv || 1)) return null;
   return payload;
+}
+
+function getVolunteerSessionUser(req, db) {
+  const token = getNamedCookie(req, VOLUNTEER_SESSION_COOKIE);
+  if (!token || revokedSessionTokens.has(token)) return null;
+  const payload = verifySession(token);
+  if (!payload || payload.portal !== 'volunteer') return null;
+  if (payload.exp && Date.now() > payload.exp) return null;
+  const volunteer = (db.volunteers || []).find((v) => v.id === payload.id);
+  if (!volunteer) return null;
+  return {
+    id: volunteer.id,
+    fullName: volunteer.fullName,
+    mobile: volunteer.mobile,
+    email: volunteer.email || '',
+    district: volunteer.district,
+    block: volunteer.block,
+    area: volunteer.area,
+    skills: volunteer.skills || [],
+    availability: volunteer.availability,
+    emergencyContact: volunteer.emergencyContact || '',
+    createdAt: volunteer.createdAt,
+  };
 }
 
 function getStaffSessionToken(req) {
@@ -276,6 +303,7 @@ const server = http.createServer(async (req, res) => {
   const db = loadDb();
   const sessionUser = getSessionUser(req, db);
   const staffSessionUser = getStaffSessionUser(req);
+  const volunteerSessionUser = getVolunteerSessionUser(req, db);
 
   try {
     // Health check
@@ -2107,6 +2135,446 @@ const server = http.createServer(async (req, res) => {
       if (!found) return sendJson(req, res, 404, { error: 'Not found' });
       if (found.ownerId !== sessionUser.id) return sendJson(req, res, 403, { error: 'Forbidden' });
       return sendJson(req, res, 200, found);
+    }
+
+    // Global Voice Speech-to-Text + Contextual Normalization/Translation (Citizen & Volunteer)
+    if (
+      req.method === 'POST' &&
+      (pathname === '/api/citizen/voice/transcribe' || pathname === '/api/volunteer/voice/transcribe')
+    ) {
+      const clientKey = req.socket?.remoteAddress || 'local';
+      if (!checkRateLimit(`voice:${clientKey}`, 30, 5 * 60 * 1000)) {
+        return sendJson(req, res, 429, {
+          error: 'Too many voice requests. Please wait a moment.',
+          code: 'rate_limited',
+        });
+      }
+      const body = await readJsonBody(req, 6 * 1024 * 1024);
+      const language = body.language === 'or' ? 'or' : 'en';
+      const audioBase64 = typeof body.audioBase64 === 'string' ? body.audioBase64.trim() : '';
+      const rawText = typeof body.rawText === 'string' ? body.rawText.trim() : '';
+      const mimeType = typeof body.mimeType === 'string' ? body.mimeType : 'audio/webm';
+
+      if (audioBase64 && audioBase64.length > 5.5 * 1024 * 1024) {
+        return sendJson(req, res, 413, {
+          error: 'Audio clip is too large (max 4 MB).',
+          code: 'audio_size',
+        });
+      }
+
+      const result = await transcribeAndNormalizeVoice({
+        audioBase64: audioBase64 || undefined,
+        mimeType,
+        rawText: rawText || undefined,
+        targetLanguage: language,
+      });
+
+      if (!result.ok) {
+        return sendJson(req, res, result.statusCode || 502, {
+          error: result.error || 'Voice transcription failed.',
+          code: result.code || 'transcription_failed',
+        });
+      }
+      return sendJson(req, res, 200, {
+        transcript: result.transcript,
+        rawTranscript: result.rawTranscript,
+        detectedLanguage: result.detectedLanguage,
+        targetLanguage: result.targetLanguage,
+        provider: result.provider,
+      });
+    }
+
+    // =========================================================================
+    // Independent Volunteer Portal API (Isolated session cookie & authorization)
+    // =========================================================================
+    if (req.method === 'POST' && pathname === '/api/volunteer/auth/register') {
+      const body = await readJsonBody(req);
+      const fullName = String(body.fullName || '').trim();
+      const mobile = String(body.mobile || '').replace(/\D/g, '');
+      const email = String(body.email || '').trim().toLowerCase();
+      const district = String(body.district || '').trim();
+      const block = String(body.block || '').trim();
+      const area = String(body.area || '').trim();
+      const skills = Array.isArray(body.skills)
+        ? body.skills.map((s) => String(s).trim()).filter(Boolean)
+        : String(body.skills || '')
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean);
+      const availability = String(body.availability || 'flexible').trim();
+      const emergencyContact = String(body.emergencyContact || '').trim();
+      const password = String(body.password || '');
+
+      if (!fullName || mobile.length !== 10 || !district || !block || !area || password.length < 6) {
+        return sendJson(req, res, 400, {
+          error:
+            'Full name, 10-digit mobile number, district, block, village/area, and password (min 6 chars) are required.',
+        });
+      }
+
+      const duplicate = (db.volunteers || []).find(
+        (v) => v.mobile === mobile || (email && v.email && v.email === email)
+      );
+      if (duplicate) {
+        return sendJson(req, res, 409, {
+          error: 'A volunteer account with this mobile number or email already exists.',
+        });
+      }
+
+      const now = new Date().toISOString();
+      const volunteer = {
+        id: `vol-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+        fullName,
+        mobile,
+        email,
+        district,
+        block,
+        area,
+        skills,
+        availability,
+        emergencyContact,
+        passwordHash: hashPassword(password),
+        createdAt: now,
+        updatedAt: now,
+      };
+      db.volunteers = db.volunteers || [];
+      db.volunteers.push(volunteer);
+      saveDb(db);
+
+      const maxAgeSec = 7 * 24 * 60 * 60;
+      const token = signSession({
+        id: volunteer.id,
+        portal: 'volunteer',
+        exp: Date.now() + maxAgeSec * 1000,
+      });
+      return sendJson(
+        req,
+        res,
+        201,
+        {
+          id: volunteer.id,
+          fullName: volunteer.fullName,
+          mobile: volunteer.mobile,
+          email: volunteer.email,
+          district: volunteer.district,
+          block: volunteer.block,
+          area: volunteer.area,
+          skills: volunteer.skills,
+          availability: volunteer.availability,
+          emergencyContact: volunteer.emergencyContact,
+          createdAt: volunteer.createdAt,
+        },
+        {
+          'Set-Cookie': `${VOLUNTEER_SESSION_COOKIE}=${encodeURIComponent(
+            token
+          )}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${maxAgeSec}`,
+        }
+      );
+    }
+
+    if (req.method === 'POST' && pathname === '/api/volunteer/auth/login') {
+      const body = await readJsonBody(req);
+      const identifier = String(body.mobile || body.identifier || '').trim();
+      const cleanMobile = identifier.replace(/\D/g, '');
+      const password = String(body.password || '');
+
+      if (!identifier || !password) {
+        return sendJson(req, res, 400, { error: 'Mobile/email and password are required.' });
+      }
+      if (!checkRateLimit(`vollogin:${cleanMobile || identifier}`, 12, 10 * 60 * 1000)) {
+        return sendJson(req, res, 429, { error: 'Too many login attempts. Try again later.' });
+      }
+
+      const volunteer = (db.volunteers || []).find(
+        (v) =>
+          (cleanMobile.length === 10 && v.mobile === cleanMobile) ||
+          (v.email && v.email.toLowerCase() === identifier.toLowerCase())
+      );
+      if (!volunteer || !verifyPassword(password, volunteer.passwordHash)) {
+        return sendJson(req, res, 401, { error: 'Invalid volunteer credentials.' });
+      }
+
+      const maxAgeSec = 7 * 24 * 60 * 60;
+      const token = signSession({
+        id: volunteer.id,
+        portal: 'volunteer',
+        exp: Date.now() + maxAgeSec * 1000,
+      });
+      return sendJson(
+        req,
+        res,
+        200,
+        {
+          id: volunteer.id,
+          fullName: volunteer.fullName,
+          mobile: volunteer.mobile,
+          email: volunteer.email || '',
+          district: volunteer.district,
+          block: volunteer.block,
+          area: volunteer.area,
+          skills: volunteer.skills || [],
+          availability: volunteer.availability,
+          emergencyContact: volunteer.emergencyContact || '',
+          createdAt: volunteer.createdAt,
+        },
+        {
+          'Set-Cookie': `${VOLUNTEER_SESSION_COOKIE}=${encodeURIComponent(
+            token
+          )}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${maxAgeSec}`,
+        }
+      );
+    }
+
+    if (req.method === 'POST' && pathname === '/api/volunteer/auth/logout') {
+      const token = getNamedCookie(req, VOLUNTEER_SESSION_COOKIE);
+      if (token) revokedSessionTokens.add(token);
+      return sendJson(
+        req,
+        res,
+        200,
+        { ok: true },
+        {
+          'Set-Cookie': `${VOLUNTEER_SESSION_COOKIE}=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0`,
+        }
+      );
+    }
+
+    if (req.method === 'GET' && pathname === '/api/volunteer/auth/me') {
+      if (!volunteerSessionUser) return sendJson(req, res, 401, { error: 'Unauthorized' });
+      return sendJson(req, res, 200, volunteerSessionUser);
+    }
+
+    if (req.method === 'PUT' && pathname === '/api/volunteer/profile') {
+      if (!volunteerSessionUser) return sendJson(req, res, 401, { error: 'Unauthorized' });
+      const body = await readJsonBody(req);
+      const vol = (db.volunteers || []).find((v) => v.id === volunteerSessionUser.id);
+      if (!vol) return sendJson(req, res, 404, { error: 'Volunteer not found' });
+
+      if (typeof body.fullName === 'string' && body.fullName.trim()) vol.fullName = body.fullName.trim();
+      if (typeof body.email === 'string') vol.email = body.email.trim().toLowerCase();
+      if (typeof body.district === 'string' && body.district.trim()) vol.district = body.district.trim();
+      if (typeof body.block === 'string' && body.block.trim()) vol.block = body.block.trim();
+      if (typeof body.area === 'string' && body.area.trim()) vol.area = body.area.trim();
+      if (Array.isArray(body.skills)) {
+        vol.skills = body.skills.map((s) => String(s).trim()).filter(Boolean);
+      }
+      if (typeof body.availability === 'string' && body.availability.trim()) {
+        vol.availability = body.availability.trim();
+      }
+      if (typeof body.emergencyContact === 'string') {
+        vol.emergencyContact = body.emergencyContact.trim();
+      }
+      vol.updatedAt = new Date().toISOString();
+      saveDb(db);
+
+      return sendJson(req, res, 200, {
+        id: vol.id,
+        fullName: vol.fullName,
+        mobile: vol.mobile,
+        email: vol.email || '',
+        district: vol.district,
+        block: vol.block,
+        area: vol.area,
+        skills: vol.skills || [],
+        availability: vol.availability,
+        emergencyContact: vol.emergencyContact || '',
+        createdAt: vol.createdAt,
+      });
+    }
+
+    if (req.method === 'GET' && pathname === '/api/volunteer/dashboard') {
+      if (!volunteerSessionUser) return sendJson(req, res, 401, { error: 'Unauthorized' });
+      const tasks = db.volunteerTasks || [];
+      const assignments = db.volunteerAssignments || [];
+      const mine = assignments.filter((a) => a.volunteerId === volunteerSessionUser.id);
+      const activeAssignments = mine.filter(
+        (a) => a.status === 'accepted' || a.status === 'in_progress'
+      );
+      const completedAssignments = mine.filter((a) => a.status === 'completed');
+      const totalHours = mine.reduce((sum, a) => sum + (Number(a.hoursLogged) || 0), 0);
+      const areaCounts = new Map();
+      for (const task of tasks) {
+        areaCounts.set(task.district, (areaCounts.get(task.district) || 0) + 1);
+      }
+      return sendJson(req, res, 200, {
+        volunteer: volunteerSessionUser,
+        stats: {
+          availableTasks: tasks.length,
+          activeTasks: activeAssignments.length,
+          completedTasks: completedAssignments.length,
+          hoursLogged: Number(totalHours.toFixed(1)),
+        },
+        notices: (db.alerts || []).slice(0, 3),
+        areasNeedingHelp: Array.from(areaCounts.entries()).map(([district, taskCount]) => ({
+          district,
+          taskCount,
+        })),
+      });
+    }
+
+    if (req.method === 'GET' && pathname === '/api/volunteer/tasks') {
+      if (!volunteerSessionUser) return sendJson(req, res, 401, { error: 'Unauthorized' });
+      const assignments = db.volunteerAssignments || [];
+      const enriched = (db.volunteerTasks || []).map((task) => {
+        const taskAssignments = assignments.filter(
+          (a) => a.taskId === task.id && a.status !== 'withdrawn'
+        );
+        const mine = assignments.find(
+          (a) => a.taskId === task.id && a.volunteerId === volunteerSessionUser.id
+        );
+        return {
+          ...task,
+          currentVolunteers: taskAssignments.length,
+          myAssignment: mine || null,
+        };
+      });
+      return sendJson(req, res, 200, enriched);
+    }
+
+    const vTaskAcceptMatch = pathname.match(/^\/api\/volunteer\/tasks\/([^/]+)\/accept$/);
+    if (req.method === 'POST' && vTaskAcceptMatch) {
+      if (!volunteerSessionUser) return sendJson(req, res, 401, { error: 'Unauthorized' });
+      const taskId = decodeURIComponent(vTaskAcceptMatch[1]);
+      const task = (db.volunteerTasks || []).find((t) => t.id === taskId);
+      if (!task) return sendJson(req, res, 404, { error: 'Task not found' });
+
+      db.volunteerAssignments = db.volunteerAssignments || [];
+      const existing = db.volunteerAssignments.find(
+        (a) => a.taskId === taskId && a.volunteerId === volunteerSessionUser.id
+      );
+      const now = new Date().toISOString();
+      if (existing && existing.status !== 'withdrawn') {
+        return sendJson(req, res, 200, existing);
+      }
+      if (existing && existing.status === 'withdrawn') {
+        existing.status = 'accepted';
+        existing.updatedAt = now;
+        existing.history = [
+          ...(existing.history || []),
+          { status: 'accepted', timestamp: now, note: 'Re-accepted task.' },
+        ];
+        saveDb(db);
+        return sendJson(req, res, 200, existing);
+      }
+
+      const assignment = {
+        id: `vassign-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+        taskId: task.id,
+        taskTitle: task.title,
+        taskTitleOr: task.titleOr || task.title,
+        district: task.district,
+        block: task.block,
+        location: task.location,
+        category: task.category,
+        volunteerId: volunteerSessionUser.id,
+        volunteerName: volunteerSessionUser.fullName,
+        status: 'accepted',
+        hoursLogged: 0,
+        completionNote: '',
+        proofFileName: null,
+        acceptedAt: now,
+        updatedAt: now,
+        completedAt: null,
+        history: [{ status: 'accepted', timestamp: now, note: 'Task accepted by volunteer.' }],
+      };
+      db.volunteerAssignments.unshift(assignment);
+      saveDb(db);
+      return sendJson(req, res, 201, assignment);
+    }
+
+    const vTaskProgMatch = pathname.match(/^\/api\/volunteer\/tasks\/([^/]+)\/progress$/);
+    if (req.method === 'POST' && vTaskProgMatch) {
+      if (!volunteerSessionUser) return sendJson(req, res, 401, { error: 'Unauthorized' });
+      const taskId = decodeURIComponent(vTaskProgMatch[1]);
+      const assignment = (db.volunteerAssignments || []).find(
+        (a) => a.taskId === taskId && a.volunteerId === volunteerSessionUser.id
+      );
+      if (!assignment) {
+        return sendJson(req, res, 404, { error: 'You have not accepted this task.' });
+      }
+      const body = await readJsonBody(req, 6 * 1024 * 1024);
+      const nextStatus = String(body.status || '').trim();
+      const allowed = ['in_progress', 'completed', 'withdrawn'];
+      if (!allowed.includes(nextStatus)) {
+        return sendJson(req, res, 400, { error: 'Invalid status transition.' });
+      }
+      const note = String(body.note || '').trim();
+      const hours = Number(body.hoursLogged);
+      const now = new Date().toISOString();
+
+      let proofFileName = assignment.proofFileName;
+      if (typeof body.proofBase64 === 'string' && body.proofBase64.trim()) {
+        const rawBuf = Buffer.from(body.proofBase64.trim(), 'base64');
+        if (rawBuf.length > 5 * 1024 * 1024) {
+          return sendJson(req, res, 400, { error: 'Proof image exceeds 5 MB limit.' });
+        }
+        const ext = detectSafeImageExt(rawBuf);
+        if (!ext) {
+          return sendJson(req, res, 400, { error: 'Unsupported or invalid proof image file.' });
+        }
+        fs.mkdirSync(VOLUNTEER_PROOFS_DIR, { recursive: true });
+        proofFileName = `${assignment.id}-proof.${ext}`;
+        fs.writeFileSync(path.join(VOLUNTEER_PROOFS_DIR, proofFileName), rawBuf);
+      }
+
+      assignment.status = nextStatus;
+      assignment.updatedAt = now;
+      if (note) assignment.completionNote = note;
+      if (Number.isFinite(hours) && hours >= 0 && hours <= 48) {
+        assignment.hoursLogged = hours;
+      }
+      if (proofFileName) assignment.proofFileName = proofFileName;
+      if (nextStatus === 'completed') assignment.completedAt = now;
+      assignment.history = [
+        ...(assignment.history || []),
+        {
+          status: nextStatus,
+          timestamp: now,
+          note: note || `Marked ${nextStatus.replace('_', ' ')}.`,
+        },
+      ];
+      saveDb(db);
+      return sendJson(req, res, 200, assignment);
+    }
+
+    if (req.method === 'GET' && pathname === '/api/volunteer/activities') {
+      if (!volunteerSessionUser) return sendJson(req, res, 401, { error: 'Unauthorized' });
+      const mine = (db.volunteerAssignments || []).filter(
+        (a) => a.volunteerId === volunteerSessionUser.id
+      );
+      const totalHours = mine.reduce((sum, a) => sum + (Number(a.hoursLogged) || 0), 0);
+      return sendJson(req, res, 200, {
+        assignments: mine,
+        totalHours: Number(totalHours.toFixed(1)),
+        completedCount: mine.filter((a) => a.status === 'completed').length,
+      });
+    }
+
+    if (req.method === 'GET' && pathname === '/api/volunteer/relief-fund') {
+      const accountName = process.env.CM_RELIEF_ACCOUNT_NAME?.trim() || '';
+      const bankName = process.env.CM_RELIEF_BANK_NAME?.trim() || '';
+      const accountNumber = process.env.CM_RELIEF_ACCOUNT_NUMBER?.trim() || '';
+      const ifscCode = process.env.CM_RELIEF_IFSC?.trim() || '';
+      const upiId = process.env.CM_RELIEF_UPI?.trim() || '';
+      const portalUrl = process.env.CM_RELIEF_PORTAL_URL?.trim() || 'https://cmrfodisha.gov.in';
+      const bankConfigured = Boolean(accountName && bankName && accountNumber && ifscCode);
+
+      return sendJson(req, res, 200, {
+        title: "Chief Minister's Relief Fund (CMRF), Odisha",
+        titleOr: 'ମୁଖ୍ୟମନ୍ତ୍ରୀଙ୍କ ରିଲିଫ୍ ପାଣ୍ଠି (CMRF), ଓଡ଼ିଶା',
+        purpose:
+          'Supports emergency relief, shelter operations, medical aid, and rehabilitation for disaster-affected citizens in Odisha.',
+        purposeOr:
+          'ଓଡ଼ିଶାର ବିପର୍ଯ୍ୟୟ ପ୍ରଭାବିତ ନାଗରିକଙ୍କ ପାଇଁ ଜରୁରୀ ରିଲିଫ୍, ଆଶ୍ରୟସ୍ଥଳୀ, ଚିକିତ୍ସା ସହାୟତା ଏବଂ ପୁନର୍ବାସ ପାଇଁ ବ୍ୟବହୃତ ହୁଏ।',
+        portalUrl,
+        bankConfigured,
+        accountName: bankConfigured ? accountName : null,
+        bankName: bankConfigured ? bankName : null,
+        accountNumber: bankConfigured ? accountNumber : null,
+        ifscCode: bankConfigured ? ifscCode : null,
+        upiId: upiId || null,
+        qrConfigured: false,
+      });
     }
 
     return sendJson(req, res, 404, { error: 'Endpoint not found' });

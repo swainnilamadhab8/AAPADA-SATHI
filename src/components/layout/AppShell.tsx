@@ -1,5 +1,6 @@
 import React from 'react';
 import { ConnectivityBanner } from '../offline/ConnectivityBanner';
+import { VoiceAssistantBar } from '../ui/VoiceAssistantBar';
 import { BottomNav } from './BottomNav';
 import { Header } from './Header';
 
@@ -30,6 +31,7 @@ export function AppShell({
           Skip to main content
         </a>
         {showHeader && <Header title={title} showBack={showBack} onBack={onBack} />}
+        <VoiceAssistantBar />
         <ConnectivityBanner />
 
         <main

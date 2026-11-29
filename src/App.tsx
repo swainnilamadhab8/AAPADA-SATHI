@@ -90,14 +90,14 @@ const SettingsPage = lazy(() =>
 const StaffApp = lazy(() =>
   import('./staff/StaffApp').then((m) => ({ default: m.StaffApp }))
 );
+const VolunteerApp = lazy(() =>
+  import('./volunteer/VolunteerApp').then((m) => ({ default: m.VolunteerApp }))
+);
 const ShelterDetailPage = lazy(() =>
   import('./pages/ShelterDetailPage').then((m) => ({ default: m.ShelterDetailPage }))
 );
 const SheltersPage = lazy(() =>
   import('./pages/SheltersPage').then((m) => ({ default: m.SheltersPage }))
-);
-const VolunteerPage = lazy(() =>
-  import('./pages/VolunteerPage').then((m) => ({ default: m.VolunteerPage }))
 );
 
 function RequireAuth({ children }: { children: React.ReactNode }) {
@@ -186,7 +186,6 @@ function CitizenApp() {
                       <Route path={ROUTES.shelterDetail} element={<ShelterDetailPage />} />
                       <Route path={ROUTES.guides} element={<SafetyGuidesPage />} />
                       <Route path={ROUTES.guideDetail} element={<SafetyGuideDetailPage />} />
-                      <Route path={ROUTES.volunteer} element={<VolunteerPage />} />
                       <Route
                         path={ROUTES.relief}
                         element={
@@ -245,6 +244,8 @@ function PortalSwitch() {
   const location = useLocation();
   const isStaffPortal =
     location.pathname === '/demo-staff' || location.pathname.startsWith('/demo-staff/');
+  const isVolunteerPortal =
+    location.pathname === '/volunteer' || location.pathname.startsWith('/volunteer/');
 
   if (isStaffPortal) {
     return (
@@ -258,6 +259,22 @@ function PortalSwitch() {
         }
       >
         <StaffApp />
+      </Suspense>
+    );
+  }
+
+  if (isVolunteerPortal) {
+    return (
+      <Suspense
+        fallback={
+          <div className="min-h-dvh bg-[#F3F6FA] flex items-center justify-center p-6">
+            <div className="text-sm font-semibold text-slate-600">
+              Loading Volunteer Portal...
+            </div>
+          </div>
+        }
+      >
+        <VolunteerApp />
       </Suspense>
     );
   }

@@ -22,6 +22,7 @@ import {
   Card,
   EmptyState,
   ErrorState,
+  ListenButton,
   LoadingState,
   StatusBadge,
   TextArea,
@@ -183,6 +184,10 @@ export function ReportDetailPage() {
                 <p className="text-base text-slate-800 leading-relaxed pt-1">
                   {report.description}
                 </p>
+
+                <ListenButton
+                  text={`${report.title}. ${statusMeta.label}. ${statusMeta.meaning}. ${report.description}`}
+                />
 
                 <div className="space-y-1.5 text-xs text-slate-600 pt-2 border-t border-slate-100">
                   {report.referenceId && (

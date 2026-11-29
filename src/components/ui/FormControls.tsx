@@ -330,6 +330,7 @@ export interface SearchInputProps {
   value: string;
   onChange: (value: string) => void;
   clearLabel?: string;
+  enableVoice?: boolean;
 }
 
 export function SearchInput({
@@ -338,35 +339,39 @@ export function SearchInput({
   value,
   onChange,
   clearLabel = 'Clear',
+  enableVoice = true,
 }: SearchInputProps) {
   const id = useId();
   return (
-    <div className="relative">
-      <label htmlFor={id} className="sr-only">
-        {label}
-      </label>
-      <Search
-        className="h-5 w-5 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
-        aria-hidden="true"
-      />
-      <input
-        id={id}
-        type="search"
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        placeholder={placeholder}
-        className="w-full min-h-12 pl-11 pr-11 py-2.5 text-base rounded-xl bg-white text-slate-900 border-2 border-slate-300 focus:border-royal-600 placeholder:text-slate-400 transition-colors"
-      />
-      {value && (
-        <button
-          type="button"
-          onClick={() => onChange('')}
-          aria-label={clearLabel}
-          className="h-9 w-9 rounded-lg flex items-center justify-center text-slate-500 hover:bg-slate-100 absolute right-1.5 top-1/2 -translate-y-1/2"
-        >
-          <X className="h-4 w-4" aria-hidden="true" />
-        </button>
-      )}
+    <div className="space-y-1.5">
+      <div className="relative">
+        <label htmlFor={id} className="sr-only">
+          {label}
+        </label>
+        <Search
+          className="h-5 w-5 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+          aria-hidden="true"
+        />
+        <input
+          id={id}
+          type="search"
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          placeholder={placeholder}
+          className="w-full min-h-12 pl-11 pr-11 py-2.5 text-base rounded-xl bg-white text-slate-900 border-2 border-slate-300 focus:border-royal-600 placeholder:text-slate-400 transition-colors"
+        />
+        {value && (
+          <button
+            type="button"
+            onClick={() => onChange('')}
+            aria-label={clearLabel}
+            className="h-9 w-9 rounded-lg flex items-center justify-center text-slate-500 hover:bg-slate-100 absolute right-1.5 top-1/2 -translate-y-1/2"
+          >
+            <X className="h-4 w-4" aria-hidden="true" />
+          </button>
+        )}
+      </div>
+      {enableVoice && <VoiceInput currentValue={value} onChangeValue={onChange} />}
     </div>
   );
 }

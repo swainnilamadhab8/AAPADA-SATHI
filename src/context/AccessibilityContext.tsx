@@ -7,6 +7,7 @@ export interface AccessibilitySettings {
   highContrast: boolean;
   reducedMotion: boolean;
   simpleMode: boolean;
+  voiceAssistant: boolean;
 }
 
 const STORAGE_KEY = 'odc_accessibility_v1';
@@ -16,6 +17,7 @@ const DEFAULT_SETTINGS: AccessibilitySettings = {
   highContrast: false,
   reducedMotion: false,
   simpleMode: false,
+  voiceAssistant: false,
 };
 
 function loadAccessibility(): AccessibilitySettings {
@@ -31,6 +33,7 @@ function loadAccessibility(): AccessibilitySettings {
         highContrast: Boolean(parsed.highContrast),
         reducedMotion: Boolean(parsed.reducedMotion),
         simpleMode: Boolean(parsed.simpleMode),
+        voiceAssistant: Boolean(parsed.voiceAssistant),
       };
     }
   } catch {
@@ -45,6 +48,7 @@ interface AccessibilityContextValue {
   setHighContrast: (enabled: boolean) => void;
   setReducedMotion: (enabled: boolean) => void;
   setSimpleMode: (enabled: boolean) => void;
+  setVoiceAssistant: (enabled: boolean) => void;
 }
 
 const AccessibilityContext = createContext<AccessibilityContextValue | undefined>(undefined);
@@ -74,6 +78,7 @@ export function AccessibilityProvider({ children }: { children: React.ReactNode 
       setHighContrast: (highContrast) => setSettings((s) => ({ ...s, highContrast })),
       setReducedMotion: (reducedMotion) => setSettings((s) => ({ ...s, reducedMotion })),
       setSimpleMode: (simpleMode) => setSettings((s) => ({ ...s, simpleMode })),
+      setVoiceAssistant: (voiceAssistant) => setSettings((s) => ({ ...s, voiceAssistant })),
     }),
     [settings]
   );

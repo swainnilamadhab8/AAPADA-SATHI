@@ -29,6 +29,9 @@ export type {
   SearchInputProps,
 } from './FormControls';
 export { LoadingState, EmptyState, ErrorState, OfflineBanner } from './StateViews';
+export { ListenButton } from './ListenButton';
+export type { ListenButtonProps } from './ListenButton';
+export { VoiceAssistantBar } from './VoiceAssistantBar';
 export { LanguageSwitcher } from './LanguageSwitcher';
 export { StatusBadge } from './StatusBadge';
 export type { StatusBadgeProps, StatusTone } from './StatusBadge';

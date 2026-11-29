@@ -344,6 +344,94 @@ function createSeedData() {
     ],
     volunteerProfiles: {},
     volunteerInterests: [],
+    volunteers: [],
+    volunteerTasks: [
+      {
+        id: 'vtask-1',
+        title: 'Cyclone Shelter Drinking Water & Seating Support',
+        titleOr: 'ବାତ୍ୟା ଆଶ୍ରୟସ୍ଥଳୀରେ ପାନୀୟ ଜଳ ଓ ବସିବା ସହାୟତା',
+        category: 'shelter_support',
+        description: 'Assist arriving families and elderly residents with drinking water, seating, and basic registration at the shelter desk.',
+        descriptionOr: 'ଆଶ୍ରୟସ୍ଥଳୀରେ ପହଞ୍ଚୁଥିବା ପରିବାର ଓ ବରିଷ୍ଠ ନାଗରିକଙ୍କୁ ପାନୀୟ ଜଳ, ବସିବା ଏବଂ ପଞ୍ଜୀକରଣରେ ସାହାଯ୍ୟ କରନ୍ତୁ।',
+        district: 'Puri',
+        block: 'Gop',
+        location: 'Multipurpose Cyclone Shelter, Konark',
+        requiredVolunteers: 6,
+        priority: 'high',
+        status: 'available',
+        instructions: 'Report to the Shelter Coordinator with your volunteer ID. Prioritize elderly, pregnant women, and children.',
+        instructionsOr: 'ଆପଣଙ୍କ ସ୍ୱେଚ୍ଛାସେବୀ ଆଇଡି ସହ ଆଶ୍ରୟସ୍ଥଳୀ ସମନ୍ୱୟକାରୀଙ୍କୁ ରିପୋର୍ଟ କରନ୍ତୁ। ବରିଷ୍ଠ ନାଗରିକ ଓ ଶିଶୁଙ୍କୁ ପ୍ରାଥମିକତା ଦିଅନ୍ତୁ।',
+        coordinatorName: 'DEOC Puri Volunteer Desk',
+        coordinatorPhone: '1077',
+        shiftDetails: '08:00 AM – 02:00 PM',
+        createdAt: now,
+        isDemoData: true,
+      },
+      {
+        id: 'vtask-2',
+        title: 'Dry Ration & Drinking Water Packet Distribution',
+        titleOr: 'ଶୁଖିଲା ରାସନ ଓ ପାନୀୟ ଜଳ ପ୍ୟାକେଟ୍ ବଣ୍ଟନ',
+        category: 'food_distribution',
+        description: 'Help load, verify count, and distribute sealed dry ration and water packets in flood-affected wards.',
+        descriptionOr: 'ବନ୍ୟା ପ୍ରଭାବିତ ୱାର୍ଡରେ ଶୁଖିଲା ରାସନ ଓ ପାନୀୟ ଜଳ ପ୍ୟାକେଟ୍ ବଣ୍ଟନରେ ସାହାଯ୍ୟ କରନ୍ତୁ।',
+        district: 'Cuttack',
+        block: 'Cuttack Sadar',
+        location: 'Ward 14 Community Hall, Cuttack',
+        requiredVolunteers: 8,
+        priority: 'critical',
+        status: 'available',
+        instructions: 'Maintain distribution log sheet and ensure sealed water bottles are handed out intact.',
+        instructionsOr: 'ବଣ୍ଟନ ତାଲିକା ରଖନ୍ତୁ ଏବଂ ସିଲ୍ ହୋଇଥିବା ପାଣି ବୋତଲ ସୁରକ୍ଷିତ ଭାବେ ଦିଅନ୍ତୁ।',
+        coordinatorName: 'District Relief Cell Cuttack',
+        coordinatorPhone: '1077',
+        shiftDetails: '09:00 AM – 04:00 PM',
+        createdAt: now,
+        isDemoData: true,
+      },
+      {
+        id: 'vtask-3',
+        title: 'Elderly & Mobility Assistance Check-ins',
+        titleOr: 'ବରିଷ୍ଠ ନାଗରିକ ଓ ଦିବ୍ୟାଙ୍ଗ ସହାୟତା',
+        category: 'elderly_assistance',
+        description: 'Check on registered elderly households, assist with safe movement to relief centres, and note urgent medicine needs.',
+        descriptionOr: 'ବରିଷ୍ଠ ନାଗରିକଙ୍କ ଘରକୁ ଯାଇ ସୁରକ୍ଷିତ ସ୍ଥାନାନ୍ତର ଓ ଜରୁରୀ ଔଷଧ ଆବଶ୍ୟକତା ବିଷୟରେ ଜଣାନ୍ତୁ।',
+        district: 'Khordha',
+        block: 'Bhubaneswar',
+        location: 'BJB Nagar Relief & Cyclone Centre',
+        requiredVolunteers: 4,
+        priority: 'high',
+        status: 'available',
+        instructions: 'Work in pairs and escalate medical emergencies immediately to 108 or 112.',
+        instructionsOr: 'ଦୁଇଜଣ ମିଶି କାମ କରନ୍ତୁ ଏବଂ ଚିକିତ୍ସା ଜରୁରୀ ହେଲେ ତୁରନ୍ତ ୧୦୮ ବା ୧୧୨ କୁ କଲ୍ କରନ୍ତୁ।',
+        coordinatorName: 'Bhubaneswar EOC Desk',
+        coordinatorPhone: '1070',
+        shiftDetails: '10:00 AM – 03:00 PM',
+        createdAt: now,
+        isDemoData: true,
+      },
+      {
+        id: 'vtask-4',
+        title: 'Post-Storm Debris Cleanup & Approach Road Clearing',
+        titleOr: 'ଝଡ଼ ପରବର୍ତ୍ତୀ ସଫେଇ ଓ ରାସ୍ତା ସଫା ସହାୟତା',
+        category: 'cleanup_recovery',
+        description: 'Assist local teams with clearing non-electrical branches and debris from village approach roads.',
+        descriptionOr: 'ଗାଁ ରାସ୍ତାରୁ ଭାଙ୍ଗିଥିବା ଡାଳ ଓ ଅଳିଆ ସଫା କରିବାରେ ସ୍ଥାନୀୟ ଦଳକୁ ସାହାଯ୍ୟ କରନ୍ତୁ (ବିଦ୍ୟୁତ୍ ତାରଠାରୁ ଦୂରେ ରୁହନ୍ତୁ)।',
+        district: 'Kendrapara',
+        block: 'Rajnagar',
+        location: 'Block Office Road, Rajnagar',
+        requiredVolunteers: 10,
+        priority: 'medium',
+        status: 'available',
+        instructions: 'Do NOT touch downed electric wires or poles. Report electrical hazards immediately via 112.',
+        instructionsOr: 'ପଡ଼ିଥିବା ବିଦ୍ୟୁତ୍ ତାର କିମ୍ବା ଖୁଣ୍ଟକୁ ଛୁଅନ୍ତୁ ନାହିଁ। ତୁରନ୍ତ ୧୧୨ ରେ ଜଣାନ୍ତୁ।',
+        coordinatorName: 'Rajnagar Block Coordinator',
+        coordinatorPhone: '1077',
+        shiftDetails: '07:30 AM – 12:30 PM',
+        createdAt: now,
+        isDemoData: true,
+      },
+    ],
+    volunteerAssignments: [],
     assistanceContacts: [
       {
         category: 'rescue',
@@ -396,7 +484,14 @@ export function loadDb() {
     return seed;
   }
   try {
-    return JSON.parse(fs.readFileSync(DB_PATH, 'utf8'));
+    const parsed = JSON.parse(fs.readFileSync(DB_PATH, 'utf8'));
+    const seed = createSeedData();
+    if (!Array.isArray(parsed.volunteers)) parsed.volunteers = [];
+    if (!Array.isArray(parsed.volunteerTasks) || parsed.volunteerTasks.length === 0) {
+      parsed.volunteerTasks = seed.volunteerTasks;
+    }
+    if (!Array.isArray(parsed.volunteerAssignments)) parsed.volunteerAssignments = [];
+    return parsed;
   } catch {
     const seed = createSeedData();
     fs.writeFileSync(DB_PATH, JSON.stringify(seed, null, 2), 'utf8');

@@ -39,8 +39,14 @@ import {
 export function SettingsPage() {
   const { language, t } = useLanguage();
   const { isAuthenticated, user, signOut } = useAuth();
-  const { settings, setTextSize, setHighContrast, setReducedMotion, setSimpleMode } =
-    useAccessibility();
+  const {
+    settings,
+    setTextSize,
+    setHighContrast,
+    setReducedMotion,
+    setSimpleMode,
+    setVoiceAssistant,
+  } = useAccessibility();
   const navigate = useNavigate();
 
   const [notifPrefs, setNotifPrefs] = useState<NotificationPreferences>(() =>
@@ -178,6 +184,16 @@ export function SettingsPage() {
               description={t.settings.simpleModeDesc}
               checked={settings.simpleMode}
               onChange={setSimpleMode}
+            />
+            <ToggleSwitch
+              label={language === 'or' ? 'ଭଏସ୍ ସହାୟକ ମୋଡ୍' : 'Voice Assistant Mode'}
+              description={
+                language === 'or'
+                  ? 'ପୃଷ୍ଠା ନିର୍ଦ୍ଦେଶ ଶୁଣନ୍ତୁ ଏବଂ ଭଏସ୍ ଦ୍ୱାରା ଫର୍ମ ପୂରଣ କରନ୍ତୁ (ବୈକଳ୍ପିକ)'
+                  : 'Optional spoken page guidance and voice-assisted form filling'
+              }
+              checked={settings.voiceAssistant}
+              onChange={setVoiceAssistant}
             />
           </div>
         </Card>

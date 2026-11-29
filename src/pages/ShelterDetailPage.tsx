@@ -17,7 +17,7 @@ import {
   resolveShelterStatus,
   resolveShelterText,
 } from '../components/shelters';
-import { Button, Card, EmptyState, StatusBadge } from '../components/ui';
+import { Button, Card, EmptyState, ListenButton, StatusBadge } from '../components/ui';
 import { useShelters } from '../context/SheltersContext';
 import { useLanguage } from '../i18n/LanguageContext';
 import { ROUTES } from '../routes/routes';
@@ -93,6 +93,12 @@ export function ShelterDetailPage() {
             {distanceKm} {t.shelters.distanceAway}
           </p>
         )}
+
+        <ListenButton
+          text={`${text.name}. ${text.address || shelter.locality}.${
+            distanceKm !== null ? ` ${distanceKm} ${t.shelters.distanceAway}.` : ''
+          }`}
+        />
       </Card>
 
       {/* Primary Directions & Share Actions */}
