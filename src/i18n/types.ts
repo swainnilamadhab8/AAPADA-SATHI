@@ -1227,7 +1227,12 @@ export interface TranslationDictionary {
     catOtherTitle: string;
     catOtherDesc: string;
     verifiedNumberLabel: string;
+    offlineNumberLabel: string;
+    savedNumberLabel: string;
     tapToCallBtn: string;
+    offlineCallingNote: string;
+    copyNumberBtn: string;
+    numberCopiedMsg: string;
     unavailableTitle: string;
     unavailableDesc: string;
     sourceLabel: string;

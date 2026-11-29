@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   Building2,
+  Check,
+  Copy,
   HeartPulse,
   Info,
   LifeBuoy,
@@ -23,13 +25,12 @@ export function NeedAssistancePage() {
 
   const [selectedCategory, setSelectedCategory] = useState<AssistanceCategory | null>(null);
   const [contacts, setContacts] = useState<VerifiedAssistanceContact[]>([]);
-  const [backendConnected, setBackendConnected] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [copiedPhone, setCopiedPhone] = useState<string | null>(null);
 
   const loadDirectory = useCallback(async () => {
     setLoading(true);
     const res = await fetchVerifiedAssistanceContacts();
-    setBackendConnected(res.backendConnected);
     setContacts(res.contacts);
     setLoading(false);
   }, []);
@@ -81,6 +82,21 @@ export function NeedAssistancePage() {
     ? contacts.find((c) => c.category === selectedCategory) || null
     : null;
 
+  const copyPhone = async (phone: string) => {
+    try {
+      await navigator.clipboard.writeText(phone);
+      setCopiedPhone(phone);
+      window.setTimeout(() => setCopiedPhone((current) => (current === phone ? null : current)), 2000);
+    } catch {
+      setCopiedPhone(null);
+    }
+  };
+
+  const phoneHref = (phone: string) => {
+    const firstNumber = phone.split(/[,/;|]/)[0] || phone;
+    return `tel:${firstNumber.replace(/[^\d+]/g, '')}`;
+  };
+
   return (
     <AppShell title={t.assistanceDirectory.pageTitle} showBack>
       <div className="space-y-2">
@@ -111,6 +127,9 @@ export function NeedAssistancePage() {
           <a href="tel:108" className="rounded-lg border border-slate-300 bg-white px-3 py-2 font-semibold text-navy-900">{language === 'or' ? 'ଆମ୍ବୁଲାନ୍ସ 108' : 'Ambulance 108'}</a>
           <a href="tel:1070" className="rounded-lg border border-slate-300 bg-white px-3 py-2 font-semibold text-navy-900">{language === 'or' ? 'ରାଜ୍ୟ ଦୁର୍ଯୋଗ ନିୟନ୍ତ୍ରଣ କକ୍ଷ 1070' : 'State Disaster Control Room 1070'}</a>
         </div>
+        <p className="text-xs leading-relaxed text-slate-600">
+          {t.assistanceDirectory.offlineCallingNote}
+        </p>
       </Card>
 
       {loading ? (
@@ -158,15 +177,33 @@ export function NeedAssistancePage() {
               : 'border-amber-200 bg-amber-50/40 space-y-3'
           }
         >
-          {backendConnected && activeContact?.phone ? (
+          {activeContact?.phone ? (
             <>
               <div className="space-y-1">
                 <p className="text-xs font-bold uppercase tracking-wider text-teal-800">
-                  {t.assistanceDirectory.verifiedNumberLabel}
+                  {activeContact.sourceStatus === 'fallback'
+                    ? t.assistanceDirectory.offlineNumberLabel
+                    : activeContact.sourceStatus === 'saved'
+                      ? t.assistanceDirectory.savedNumberLabel
+                      : t.assistanceDirectory.verifiedNumberLabel}
                 </p>
-                <p className="text-2xl font-extrabold font-mono text-navy-900">
-                  {activeContact.phone}
-                </p>
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-2xl font-extrabold font-mono text-navy-900">
+                    {activeContact.phone}
+                  </p>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="md"
+                    className="min-h-9 px-3 py-1 text-sm"
+                    leftIcon={copiedPhone === activeContact.phone ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
+                    onClick={() => void copyPhone(activeContact.phone || '')}
+                  >
+                    {copiedPhone === activeContact.phone
+                      ? t.assistanceDirectory.numberCopiedMsg
+                      : t.assistanceDirectory.copyNumberBtn}
+                  </Button>
+                </div>
                 {(activeContact.departmentName || activeContact.sourceName) && (
                   <p className="text-xs text-slate-700">
                     {language === 'or'
@@ -180,7 +217,7 @@ export function NeedAssistancePage() {
               </div>
 
               <a
-                href={`tel:${activeContact.phone.replace(/\s+/g, '')}`}
+                href={phoneHref(activeContact.phone)}
                 className="w-full min-h-12 px-4 py-3 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-bold text-base inline-flex items-center justify-center gap-2 transition-colors"
               >
                 <PhoneCall className="h-5 w-5" aria-hidden="true" />

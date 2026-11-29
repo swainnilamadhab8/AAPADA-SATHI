@@ -1300,7 +1300,13 @@ export const en: TranslationDictionary = {
     catOtherTitle: 'Other Emergency Assistance',
     catOtherDesc: 'District emergency control room and general disaster coordination.',
     verifiedNumberLabel: 'Verified Contact Number',
+    offlineNumberLabel: 'Official emergency number — available offline',
+    savedNumberLabel: 'Saved official contact number',
     tapToCallBtn: 'Tap to Call',
+    offlineCallingNote:
+      'Phone calls do not need internet, but do need mobile signal. On a computer, copy the number and dial it from a phone.',
+    copyNumberBtn: 'Copy number',
+    numberCopiedMsg: 'Copied',
     unavailableTitle: 'Verified Contact Unavailable',
     unavailableDesc:
       'No verified contact number is configured for this category in the current environment. Please check officially published district/state emergency notices.',
