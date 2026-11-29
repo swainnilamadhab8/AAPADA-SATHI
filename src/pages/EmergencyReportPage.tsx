@@ -479,7 +479,7 @@ export function EmergencyReportPage() {
       <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
         <Card className="space-y-3">
           <p className="text-sm font-bold text-navy-900">{t.emergencyReport.categoryLabel}</p>
-          <div className="grid grid-cols-1 gap-2">
+          <div className="grid grid-cols-2 gap-3">
             {categories.map((cat) => {
               const Icon = cat.icon;
               const selected = category === cat.id;
@@ -492,17 +492,20 @@ export function EmergencyReportPage() {
                     setCatError(undefined);
                   }}
                   className={[
-                    'w-full min-h-12 px-3.5 py-2.5 rounded-xl border text-left flex items-center gap-3 transition-colors',
+                    'aspect-square w-full rounded-2xl border p-3 flex flex-col items-center justify-center gap-3 text-center transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-royal-600 focus-visible:ring-offset-2',
                     selected
-                      ? 'bg-red-50 border-red-600 text-red-900 font-bold'
-                      : 'bg-white border-slate-200 text-navy-900 font-semibold hover:border-royal-600',
+                      ? 'bg-red-50 border-red-600 text-red-900 font-bold shadow-md'
+                      : 'bg-white border-slate-200 text-navy-900 font-semibold shadow-card hover:border-royal-400 hover:shadow-md',
                   ].join(' ')}
+                  aria-pressed={selected}
                 >
-                  <Icon
-                    className={`h-5 w-5 shrink-0 ${selected ? 'text-red-600' : 'text-royal-600'}`}
-                    aria-hidden="true"
-                  />
-                  <span className="text-sm">{cat.label}</span>
+                  <span className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl ${selected ? 'bg-red-100' : 'bg-royal-50'}`}>
+                    <Icon
+                      className={`h-6 w-6 ${selected ? 'text-red-600' : 'text-royal-600'}`}
+                      aria-hidden="true"
+                    />
+                  </span>
+                  <span className="text-sm leading-tight">{cat.label}</span>
                 </button>
               );
             })}
