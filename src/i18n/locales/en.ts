@@ -1243,6 +1243,11 @@ export const en: TranslationDictionary = {
     statusWarning: 'Warning',
     statusInconclusive: 'Inconclusive',
     statusUnavailable: 'Unavailable',
+    aiObservedLabel: 'What AI saw in the photo:',
+    aiUncertainTitle: 'Photo sent for staff review',
+    aiUncertainMsg:
+      'We could not confidently verify this photo. Your report can still be submitted for staff review.',
+    aiRelevanceVerifiedMsg: 'Photo matches the selected damage category.',
   },
   emergencyReport: {
     pageTitle: 'Emergency Report',

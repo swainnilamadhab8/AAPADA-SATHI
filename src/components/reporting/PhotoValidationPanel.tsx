@@ -15,7 +15,7 @@ import type {
   PhotoWarningReason,
   VerificationCheckStatus,
 } from '../../services/photoValidationService';
-import { Button } from '../ui';
+import { Button, ListenButton } from '../ui';
 
 export interface PhotoValidationPanelProps {
   validation?: PhotoValidationSummary;
@@ -153,6 +153,11 @@ export function PhotoValidationPanel({
             <p className="font-bold leading-snug break-words">{cfg.title}</p>
             <p className="text-amber-900 leading-relaxed break-words">{cfg.message}</p>
           </div>
+          <ListenButton
+            compact
+            text={`${cfg.title}. ${cfg.message}`}
+            className="shrink-0"
+          />
         </div>
         <div className="flex flex-wrap gap-2">
           <Button
@@ -243,9 +248,86 @@ export function PhotoValidationPanel({
       )}
 
       {validation.status === 'VALID' && (
-        <div className="w-full rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 flex items-center gap-2 text-xs font-semibold text-emerald-900">
-          <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" aria-hidden="true" />
-          <span className="break-words">{pv.validLabel}</span>
+        <div className="w-full rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 flex items-center justify-between gap-2 text-xs font-semibold text-emerald-900">
+          <div className="flex items-center gap-2 min-w-0">
+            <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" aria-hidden="true" />
+            <span className="break-words">{pv.validLabel}</span>
+          </div>
+          <ListenButton compact text={pv.validLabel} className="shrink-0" />
+        </div>
+      )}
+
+      {validation.aiObservation && (
+        <div
+          className={`w-full rounded-xl border px-3 py-2.5 space-y-1.5 text-xs ${
+            validation.aiObservation.relevance === 'not_relevant'
+              ? 'border-amber-200 bg-amber-50/70 text-amber-950'
+              : validation.aiObservation.relevance === 'uncertain'
+                ? 'border-royal-200 bg-royal-50/70 text-royal-950'
+                : 'border-emerald-200 bg-emerald-50/60 text-emerald-950'
+          }`}
+        >
+          <div className="flex items-start justify-between gap-2 min-w-0">
+            <div className="min-w-0 space-y-0.5">
+              {validation.aiObservation.relevance === 'uncertain' && (
+                <p className="font-bold leading-snug break-words">{pv.aiUncertainTitle}</p>
+              )}
+              {validation.aiObservation.relevance === 'relevant' && (
+                <p className="font-bold leading-snug break-words">{pv.aiRelevanceVerifiedMsg}</p>
+              )}
+              {validation.aiObservation.visibleObjects && (
+                <p className="leading-relaxed break-words">
+                  <span className="font-semibold">{pv.aiObservedLabel} </span>
+                  {validation.aiObservation.visibleObjects}
+                </p>
+              )}
+              {validation.aiObservation.reason && (
+                <p className="leading-relaxed break-words opacity-90">
+                  {validation.aiObservation.reason}
+                </p>
+              )}
+              {validation.aiObservation.relevance === 'uncertain' && (
+                <p className="leading-relaxed break-words opacity-90">{pv.aiUncertainMsg}</p>
+              )}
+            </div>
+            <ListenButton
+              compact
+              text={[
+                validation.aiObservation.relevance === 'uncertain'
+                  ? pv.aiUncertainMsg
+                  : validation.aiObservation.relevance === 'relevant'
+                    ? pv.aiRelevanceVerifiedMsg
+                    : '',
+                validation.aiObservation.visibleObjects
+                  ? `${pv.aiObservedLabel} ${validation.aiObservation.visibleObjects}`
+                  : '',
+                validation.aiObservation.reason || '',
+              ]
+                .filter(Boolean)
+                .join(' ')}
+              className="shrink-0"
+            />
+          </div>
+          {validation.aiObservation.relevance === 'uncertain' && (
+            <div className="flex flex-wrap gap-2 pt-1">
+              <button
+                type="button"
+                onClick={onReplace}
+                className="font-bold underline text-royal-700"
+              >
+                {pv.replacePhotoBtn}
+              </button>
+              {onRetry && (
+                <button
+                  type="button"
+                  onClick={onRetry}
+                  className="font-bold underline text-royal-700"
+                >
+                  {pv.retryValidationBtn}
+                </button>
+              )}
+            </div>
+          )}
         </div>
       )}
 

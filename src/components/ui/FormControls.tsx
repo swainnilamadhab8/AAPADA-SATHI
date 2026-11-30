@@ -1,5 +1,6 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Check, ChevronDown, Search, X } from 'lucide-react';
+import { FieldVoiceHelp } from './FieldVoiceHelp';
 import { VoiceInput } from './VoiceInput';
 
 export { VoiceInput };
@@ -11,6 +12,11 @@ interface BaseFieldProps {
   required?: boolean;
   enableVoice?: boolean;
   onVoiceChange?: (nextValue: string) => void;
+  showVoiceHelp?: boolean;
+  voiceHelpEn?: string;
+  voiceHelpOr?: string;
+  voiceExampleEn?: string;
+  voiceExampleOr?: string;
 }
 
 export interface TextInputProps
@@ -24,6 +30,11 @@ export function TextInput({
   required,
   enableVoice = false,
   onVoiceChange,
+  showVoiceHelp = true,
+  voiceHelpEn,
+  voiceHelpOr,
+  voiceExampleEn,
+  voiceExampleOr,
   className = '',
   ...props
 }: TextInputProps) {
@@ -54,10 +65,21 @@ export function TextInput({
 
   return (
     <div className="space-y-1.5">
-      <label htmlFor={id} className="block text-base font-semibold text-slate-900">
-        {label}
-        {required && <span className="text-red-600 ml-1">*</span>}
-      </label>
+      <div className="flex items-center justify-between gap-2">
+        <label htmlFor={id} className="block text-base font-semibold text-slate-900">
+          {label}
+          {required && <span className="text-red-600 ml-1">*</span>}
+        </label>
+        {showVoiceHelp && (
+          <FieldVoiceHelp
+            label={label}
+            enGuidance={voiceHelpEn}
+            orGuidance={voiceHelpOr}
+            exampleEn={voiceExampleEn}
+            exampleOr={voiceExampleOr}
+          />
+        )}
+      </div>
       <input
         ref={inputRef}
         id={id}
@@ -101,6 +123,11 @@ export function TextArea({
   required,
   enableVoice = true,
   onVoiceChange,
+  showVoiceHelp = true,
+  voiceHelpEn,
+  voiceHelpOr,
+  voiceExampleEn,
+  voiceExampleOr,
   className = '',
   rows = 3,
   ...props
@@ -134,10 +161,21 @@ export function TextArea({
 
   return (
     <div className="space-y-1.5">
-      <label htmlFor={id} className="block text-base font-semibold text-slate-900">
-        {label}
-        {required && <span className="text-red-600 ml-1">*</span>}
-      </label>
+      <div className="flex items-center justify-between gap-2">
+        <label htmlFor={id} className="block text-base font-semibold text-slate-900">
+          {label}
+          {required && <span className="text-red-600 ml-1">*</span>}
+        </label>
+        {showVoiceHelp && (
+          <FieldVoiceHelp
+            label={label}
+            enGuidance={voiceHelpEn}
+            orGuidance={voiceHelpOr}
+            exampleEn={voiceExampleEn}
+            exampleOr={voiceExampleOr}
+          />
+        )}
+      </div>
       <textarea
         ref={textareaRef}
         id={id}
@@ -188,6 +226,11 @@ export function SelectField({
   helperText,
   error,
   required,
+  showVoiceHelp = true,
+  voiceHelpEn,
+  voiceHelpOr,
+  voiceExampleEn,
+  voiceExampleOr,
   options,
   placeholder,
   className = '',
@@ -196,10 +239,21 @@ export function SelectField({
   const id = useId();
   return (
     <div className="space-y-1.5">
-      <label htmlFor={id} className="block text-base font-semibold text-slate-900">
-        {label}
-        {required && <span className="text-red-600 ml-1">*</span>}
-      </label>
+      <div className="flex items-center justify-between gap-2">
+        <label htmlFor={id} className="block text-base font-semibold text-slate-900">
+          {label}
+          {required && <span className="text-red-600 ml-1">*</span>}
+        </label>
+        {showVoiceHelp && (
+          <FieldVoiceHelp
+            label={label}
+            enGuidance={voiceHelpEn}
+            orGuidance={voiceHelpOr}
+            exampleEn={voiceExampleEn}
+            exampleOr={voiceExampleOr}
+          />
+        )}
+      </div>
       <select
         id={id}
         aria-invalid={Boolean(error)}
@@ -331,6 +385,9 @@ export interface SearchInputProps {
   onChange: (value: string) => void;
   clearLabel?: string;
   enableVoice?: boolean;
+  showVoiceHelp?: boolean;
+  voiceHelpEn?: string;
+  voiceHelpOr?: string;
 }
 
 export function SearchInput({
@@ -340,35 +397,47 @@ export function SearchInput({
   onChange,
   clearLabel = 'Clear',
   enableVoice = true,
+  showVoiceHelp = true,
+  voiceHelpEn,
+  voiceHelpOr,
 }: SearchInputProps) {
   const id = useId();
   return (
     <div className="space-y-1.5">
-      <div className="relative">
-        <label htmlFor={id} className="sr-only">
-          {label}
-        </label>
-        <Search
-          className="h-5 w-5 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
-          aria-hidden="true"
-        />
-        <input
-          id={id}
-          type="search"
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-          placeholder={placeholder}
-          className="w-full min-h-12 pl-11 pr-11 py-2.5 text-base rounded-xl bg-white text-slate-900 border-2 border-slate-300 focus:border-royal-600 placeholder:text-slate-400 transition-colors"
-        />
-        {value && (
-          <button
-            type="button"
-            onClick={() => onChange('')}
-            aria-label={clearLabel}
-            className="h-9 w-9 rounded-lg flex items-center justify-center text-slate-500 hover:bg-slate-100 absolute right-1.5 top-1/2 -translate-y-1/2"
-          >
-            <X className="h-4 w-4" aria-hidden="true" />
-          </button>
+      <div className="flex items-center gap-2">
+        <div className="relative flex-1">
+          <label htmlFor={id} className="sr-only">
+            {label}
+          </label>
+          <Search
+            className="h-5 w-5 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+            aria-hidden="true"
+          />
+          <input
+            id={id}
+            type="search"
+            value={value}
+            onChange={(e) => onChange(e.target.value)}
+            placeholder={placeholder}
+            className="w-full min-h-12 pl-11 pr-11 py-2.5 text-base rounded-xl bg-white text-slate-900 border-2 border-slate-300 focus:border-royal-600 placeholder:text-slate-400 transition-colors"
+          />
+          {value && (
+            <button
+              type="button"
+              onClick={() => onChange('')}
+              aria-label={clearLabel}
+              className="h-9 w-9 rounded-lg flex items-center justify-center text-slate-500 hover:bg-slate-100 absolute right-1.5 top-1/2 -translate-y-1/2"
+            >
+              <X className="h-4 w-4" aria-hidden="true" />
+            </button>
+          )}
+        </div>
+        {showVoiceHelp && (
+          <FieldVoiceHelp
+            label={label}
+            enGuidance={voiceHelpEn}
+            orGuidance={voiceHelpOr}
+          />
         )}
       </div>
       {enableVoice && <VoiceInput currentValue={value} onChangeValue={onChange} />}
@@ -387,6 +456,9 @@ export interface SearchableSelectProps {
   disabled?: boolean;
   error?: string;
   required?: boolean;
+  showVoiceHelp?: boolean;
+  voiceHelpEn?: string;
+  voiceHelpOr?: string;
 }
 
 export function SearchableSelect({
@@ -400,6 +472,9 @@ export function SearchableSelect({
   disabled = false,
   error,
   required,
+  showVoiceHelp = true,
+  voiceHelpEn,
+  voiceHelpOr,
 }: SearchableSelectProps) {
   const id = useId();
   const containerRef = useRef<HTMLDivElement>(null);
@@ -430,10 +505,19 @@ export function SearchableSelect({
 
   return (
     <div ref={containerRef} className="space-y-1.5 relative">
-      <label htmlFor={id} className="block text-base font-semibold text-slate-900">
-        {label}
-        {required && <span className="text-red-600 ml-1">*</span>}
-      </label>
+      <div className="flex items-center justify-between gap-2">
+        <label htmlFor={id} className="block text-base font-semibold text-slate-900">
+          {label}
+          {required && <span className="text-red-600 ml-1">*</span>}
+        </label>
+        {showVoiceHelp && (
+          <FieldVoiceHelp
+            label={label}
+            enGuidance={voiceHelpEn}
+            orGuidance={voiceHelpOr}
+          />
+        )}
+      </div>
 
       <button
         id={id}

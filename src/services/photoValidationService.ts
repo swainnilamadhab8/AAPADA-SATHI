@@ -61,6 +61,15 @@ export interface PhotoValidationSummary {
   aiUnavailable: boolean;
   aiAuthenticity?: AiAuthenticityResult;
   checksSummary?: VerificationChecksSummary;
+  aiObservation?: {
+    relevance: 'relevant' | 'not_relevant' | 'uncertain';
+    reason: string;
+    visibleObjects: string | null;
+    recommendation: 'accept' | 'retake_photo' | 'manual_review';
+    detectedCategory?: string;
+    severity?: string;
+    confidence?: number;
+  };
   errorReason?: string;
   distanceLabel?: string | null;
   blurVariance?: number;
@@ -71,11 +80,13 @@ export interface PhotoValidationSummary {
 export async function validatePhotoWithBackend({
   file,
   category,
+  description,
   reportLocation,
   mode,
 }: {
   file: File;
   category: string;
+  description?: string;
   reportLocation?: { latitude?: number; longitude?: number };
   mode: 'guest_emergency' | 'damage_report';
 }): Promise<PhotoValidationSummary> {
@@ -193,6 +204,9 @@ export async function validatePhotoWithBackend({
     const formData = new FormData();
     formData.append('photo', file);
     formData.append('category', category);
+    if (description && description.trim()) {
+      formData.append('description', description.trim());
+    }
     if (mode === 'damage_report' && reportLocation) {
       formData.append('location', JSON.stringify(reportLocation));
     }
@@ -253,6 +267,16 @@ export async function validatePhotoWithBackend({
         relevant?: boolean | null;
         clarityOk?: boolean;
         isBlurry?: boolean;
+        detectedCategory?: string;
+        severity?: string;
+        confidence?: number;
+        visibleObjects?: string | null;
+        message?: string;
+        structured?: {
+          relevance?: 'relevant' | 'not_relevant' | 'uncertain';
+          reason?: string;
+          recommendation?: 'accept' | 'retake_photo' | 'manual_review';
+        } | null;
       };
       aiAuthenticity?: AiAuthenticityResult;
       checksSummary?: VerificationChecksSummary;
@@ -283,13 +307,32 @@ export async function validatePhotoWithBackend({
     }
 
     const aiAvailable = Boolean(data.aiAnalysis?.available ?? data.available);
-    if (aiAvailable) {
-      if (data.aiAnalysis?.relevant === false) {
+    let aiObservation: PhotoValidationSummary['aiObservation'];
+    if (aiAvailable && data.aiAnalysis) {
+      if (data.aiAnalysis.relevant === false) {
         warnings.add('WRONG_CATEGORY');
       }
-      if (data.aiAnalysis?.isBlurry || data.aiAnalysis?.clarityOk === false) {
+      if (data.aiAnalysis.isBlurry || data.aiAnalysis.clarityOk === false) {
         warnings.add('BLURRY_OR_POOR_QUALITY');
       }
+      const rel =
+        data.aiAnalysis.structured?.relevance ||
+        (data.aiAnalysis.relevant === true
+          ? 'relevant'
+          : data.aiAnalysis.relevant === false
+            ? 'not_relevant'
+            : 'uncertain');
+      aiObservation = {
+        relevance: rel,
+        reason: data.aiAnalysis.structured?.reason || data.aiAnalysis.message || '',
+        visibleObjects: data.aiAnalysis.visibleObjects ?? null,
+        recommendation:
+          data.aiAnalysis.structured?.recommendation ||
+          (rel === 'relevant' ? 'accept' : 'manual_review'),
+        detectedCategory: data.aiAnalysis.detectedCategory,
+        severity: data.aiAnalysis.severity,
+        confidence: data.aiAnalysis.confidence,
+      };
     }
 
     const aiAuthenticity: AiAuthenticityResult = data.aiAuthenticity ?? {
@@ -335,6 +378,7 @@ export async function validatePhotoWithBackend({
           aiUnavailable: !aiAvailable || aiAuthenticity.status === 'ANALYSIS_UNAVAILABLE',
           aiAuthenticity,
           checksSummary,
+          ...(aiObservation ? { aiObservation } : {}),
           errorReason: 'photo_checks_failed',
           blurVariance: quality.blurVariance,
           imageHash: data.hash,
@@ -347,6 +391,7 @@ export async function validatePhotoWithBackend({
         aiUnavailable: false,
         aiAuthenticity,
         checksSummary,
+        ...(aiObservation ? { aiObservation } : {}),
         blurVariance: quality.blurVariance,
         imageHash: data.hash,
       };
@@ -355,9 +400,11 @@ export async function validatePhotoWithBackend({
     const status: PhotoValidationStatus =
       arr.length > 0
         ? 'WARNING'
-        : aiAuthenticity.status === 'NO_SIGNALS_DETECTED'
-          ? 'VALID'
-          : 'INCONCLUSIVE';
+        : aiObservation?.relevance === 'uncertain'
+          ? 'INCONCLUSIVE'
+          : aiAuthenticity.status === 'NO_SIGNALS_DETECTED'
+            ? 'VALID'
+            : 'INCONCLUSIVE';
 
     const mergedChecks: VerificationChecksSummary = {
       gpsVerification: data.checksSummary?.gpsVerification ?? localChecksSummary.gpsVerification,
@@ -388,6 +435,7 @@ export async function validatePhotoWithBackend({
         aiAuthenticity.status !== 'AI_GENERATION_SUSPECTED',
       aiAuthenticity,
       checksSummary: mergedChecks,
+      ...(aiObservation ? { aiObservation } : {}),
       distanceLabel,
       blurVariance: quality.blurVariance,
       imageHash: data.hash,

@@ -14,6 +14,7 @@ import {
   appendSpeechText,
   useSpeechRecognition,
 } from '../../hooks/useSpeechRecognition';
+import { ListenButton } from './ListenButton';
 
 export interface VoiceInputProps {
   currentValue: string;
@@ -198,6 +199,11 @@ export function VoiceInput({
             value={previewText}
             onChange={(e) => setPreviewText(e.target.value)}
             className="w-full px-3 py-2 text-sm rounded-lg border border-teal-300 bg-white text-slate-900"
+          />
+          <ListenButton
+            compact
+            text={previewText}
+            label={language === 'or' ? 'ଚିହ୍ନିତ ଲେଖା ଶୁଣନ୍ତୁ' : 'Listen to recognized text'}
           />
           <div className="flex flex-wrap gap-2">
             {currentValue.trim() ? (

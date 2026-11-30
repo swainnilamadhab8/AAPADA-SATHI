@@ -10,7 +10,6 @@ import {
 } from 'lucide-react';
 import { useLanguage } from '../../i18n/LanguageContext';
 import {
-  analyzePhotoWithAi,
   validatePhotoFile,
   type DamageCategory,
   type UploadedPhoto,
@@ -51,8 +50,7 @@ export function PhotoUploader({ category, photos, onChange }: PhotoUploaderProps
       }
 
       const previewUrl = URL.createObjectURL(file);
-      const [aiAdvice, clientExif, validation] = await Promise.all([
-        analyzePhotoWithAi(file, category),
+      const [clientExif, validation] = await Promise.all([
         extractClientPhotoExif(file),
         validatePhotoWithBackend({ file, category, mode: 'damage_report' }),
       ]);
@@ -62,8 +60,16 @@ export function PhotoUploader({ category, photos, onChange }: PhotoUploaderProps
         continue;
       }
       const mergedAdvice = {
-        ...aiAdvice,
-        exif: aiAdvice.exif ?? {
+        available: !validation.aiUnavailable,
+        relevant: validation.aiObservation
+          ? validation.aiObservation.relevance === 'relevant'
+          : undefined,
+        clarityOk: !validation.warnings.includes('BLURRY_OR_POOR_QUALITY'),
+        message: validation.aiObservation?.reason,
+        severity: validation.aiObservation?.severity,
+        confidence: validation.aiObservation?.confidence,
+        suggestedCategory: validation.aiObservation?.detectedCategory as DamageCategory | undefined,
+        exif: {
           gpsDetected: clientExif.gpsDetected,
           capturedAt: clientExif.capturedAt,
           metadataStatus: clientExif.metadataStatus,

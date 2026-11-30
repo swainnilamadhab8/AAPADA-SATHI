@@ -78,42 +78,131 @@ function detectImageSignature(buffer) {
   return null;
 }
 
-async function callGeminiVision({ buffer, mimeType, category }) {
+function sanitizeVisionResult(raw, selectedCategory) {
+  if (!raw || typeof raw !== 'object') return null;
+
+  const qualityValues = ['clear', 'blurry', 'unusable'];
+  const matchValues = ['match', 'mismatch', 'uncertain'];
+  const relevanceValues = ['relevant', 'not_relevant', 'uncertain'];
+  const recValues = ['accept', 'retake_photo', 'manual_review'];
+  const catValues = ['tree', 'electric_pole', 'building', 'road', 'drainage', 'public_property', 'other'];
+  const sevValues = ['low', 'medium', 'high', 'critical'];
+  const aiGenValues = ['likely_original_camera_photo', 'possible_ai_generated', 'inconclusive'];
+
+  const image_quality = qualityValues.includes(raw.image_quality) ? raw.image_quality : 'clear';
+  const category_match = matchValues.includes(raw.category_match) ? raw.category_match : 'uncertain';
+  const description_match = matchValues.includes(raw.description_match)
+    ? raw.description_match
+    : 'uncertain';
+  const relevance = relevanceValues.includes(raw.relevance) ? raw.relevance : 'uncertain';
+  const recommendation = recValues.includes(raw.recommendation)
+    ? raw.recommendation
+    : relevance === 'relevant' && image_quality === 'clear'
+      ? 'accept'
+      : image_quality !== 'clear'
+        ? 'retake_photo'
+        : 'manual_review';
+
+  let confidence = Number(raw.confidence);
+  if (!Number.isFinite(confidence)) confidence = 0.5;
+  if (confidence > 1 && confidence <= 100) confidence = confidence / 100;
+  confidence = Math.max(0, Math.min(1, Number(confidence.toFixed(2))));
+
+  const detected_objects = Array.isArray(raw.detected_objects)
+    ? raw.detected_objects.map((x) => String(x).trim()).filter(Boolean).slice(0, 10)
+    : [];
+  const observed_damage = Array.isArray(raw.observed_damage)
+    ? raw.observed_damage.map((x) => String(x).trim()).filter(Boolean).slice(0, 10)
+    : [];
+
+  const detectedCategory = catValues.includes(raw.detectedCategory)
+    ? raw.detectedCategory
+    : selectedCategory;
+  const severity = sevValues.includes(raw.severity) ? raw.severity : 'medium';
+  const aiGenerationAssessment = aiGenValues.includes(raw.aiGenerationAssessment)
+    ? raw.aiGenerationAssessment
+    : 'inconclusive';
+
+  let aiGenConf = Number(raw.aiGenerationConfidence);
+  if (!Number.isFinite(aiGenConf)) aiGenConf = 0.5;
+  if (aiGenConf > 1 && aiGenConf <= 100) aiGenConf = aiGenConf / 100;
+  aiGenConf = Math.max(0, Math.min(1, Number(aiGenConf.toFixed(2))));
+
+  const reason = String(raw.reason || raw.message || '').trim();
+
+  return {
+    image_quality,
+    detected_objects,
+    observed_damage,
+    selected_category: String(raw.selected_category || selectedCategory || 'other'),
+    category_match,
+    description_match,
+    relevance,
+    confidence,
+    reason,
+    recommendation,
+    detectedCategory,
+    severity,
+    aiGenerationAssessment,
+    aiGenerationConfidence: aiGenConf,
+    aiGenerationReason: String(raw.aiGenerationReason || '').trim(),
+  };
+}
+
+async function callGeminiVision({ buffer, mimeType, category, description = '' }) {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey || !apiKey.trim()) return null;
 
   const controller = new AbortController();
-  const timeoutMs = Number(process.env.AI_VISION_TIMEOUT_MS || 10000);
+  const timeoutMs = Number(process.env.AI_VISION_TIMEOUT_MS || 25000);
   const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+  const model =
+    process.env.GEMINI_VISION_MODEL?.trim() ||
+    process.env.GEMINI_CHAT_MODEL?.trim() ||
+    GEMINI_CHAT_MODEL;
 
-  const prompt = `You are a disaster-damage recognition assistant for Odisha Disaster Connect (OSDMA).
-Analyze what is visually present in this photo for the selected emergency type "${category}".
-Mark it relevant only when the visible scene clearly fits the selected emergency type; mark it false when it is clearly unrelated.
-Also assess whether the image appears to be a genuine camera photo or AI-generated. Use "likely_original_camera_photo" only when there are clear photographic cues; use "possible_ai_generated" only when there are clear synthetic-image cues; otherwise use "inconclusive". This is a visual estimate, not proof of authenticity.
+  const cleanDesc = String(description || '').trim();
+  const prompt = `You are a disaster-damage photo verification assistant for Odisha Disaster Connect.
+Carefully inspect the actual uploaded image and compare THREE things:
+1. Selected damage category: "${category}" (categories: building/house, tree, electric_pole, road, drainage/flooding, public_property/bridge, other)
+2. Citizen's written description: ${cleanDesc ? `"${cleanDesc}"` : '(not provided yet)'}
+3. Actual visual content in the photo.
+
+Rules:
+- Identify visible objects and any visible physical damage (e.g. fallen electric pole, collapsed roof, flooded street, uprooted tree, damaged bridge).
+- If the photo clearly shows a DIFFERENT scene (e.g. flooded road for electric_pole, or healthy undamaged tree for tree damage, or unrelated indoor/selfie/random object), set relevance="not_relevant" and category_match="mismatch".
+- If the photo is too blurry, dark, or unreadable to tell, set image_quality="blurry" or "unusable", relevance="uncertain", and recommendation="retake_photo".
+- If there are extra objects in the background or the damage is partially visible/ambiguous, do NOT reject unfairly — set relevance="uncertain" and recommendation="manual_review".
+- For aiGenerationAssessment: use "possible_ai_generated" ONLY if strong synthetic artifacts are visible; otherwise "likely_original_camera_photo" or "inconclusive".
+
 Return ONLY valid JSON with these exact keys:
 {
-  "relevant": boolean (true if photo appears relevant to physical/environmental damage or hazard, false if clearly unrelated),
-  "clarityOk": boolean (true if clear enough for field engineers to inspect, false if very blurry/dark/unreadable),
-  "isBlurry": boolean (true if noticeably blurry or out of focus),
-  "detectedCategory": one of ["tree","electric_pole","building","road","drainage","public_property","other"],
-  "severity": one of ["low","medium","high","critical"],
-  "confidence": number between 0 and 1,
-  "aiGenerationAssessment": one of ["likely_original_camera_photo","possible_ai_generated","inconclusive"],
-  "aiGenerationConfidence": number between 0 and 1,
-  "aiGenerationReason": string (brief visible cues supporting the authenticity estimate),
-  "visibleObjects": string (concise description of visible objects and conditions),
-  "uncertainty": string (any image quality limitations, blur, lighting issues, or ambiguity),
-  "message": string (1 concise advisory sentence summarizing visual relevance for staff review)
+  "image_quality": "clear | blurry | unusable",
+  "detected_objects": ["short object labels"],
+  "observed_damage": ["short damage observations or 'none visible'"],
+  "selected_category": "${category}",
+  "category_match": "match | mismatch | uncertain",
+  "description_match": "match | mismatch | uncertain",
+  "relevance": "relevant | not_relevant | uncertain",
+  "confidence": 0.0,
+  "reason": "1 concise plain-English sentence explaining what is seen and why it matches or does not match",
+  "recommendation": "accept | retake_photo | manual_review",
+  "detectedCategory": "tree | electric_pole | building | road | drainage | public_property | other",
+  "severity": "low | medium | high | critical",
+  "aiGenerationAssessment": "likely_original_camera_photo | possible_ai_generated | inconclusive",
+  "aiGenerationConfidence": 0.0,
+  "aiGenerationReason": "brief visual cue note"
 }`;
 
   try {
     const response = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(
-        apiKey.trim()
-      )}`,
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
       {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey.trim(),
+        },
         signal: controller.signal,
         body: JSON.stringify({
           contents: [
@@ -132,16 +221,23 @@ Return ONLY valid JSON with these exact keys:
           generationConfig: {
             responseMimeType: 'application/json',
             temperature: 0.1,
+            maxOutputTokens: 700,
           },
         }),
       }
     );
 
     if (!response.ok) return null;
-    const data = await response.json();
-    const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-    if (!text) return null;
-    return JSON.parse(text);
+    const data = await response.json().catch(() => ({}));
+    const rawText = (data?.candidates?.[0]?.content?.parts || [])
+      .filter((p) => typeof p?.text === 'string' && !p.thought)
+      .map((p) => p.text)
+      .join('')
+      .trim();
+    if (!rawText) return null;
+    const cleanedJson = rawText.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
+    const parsed = JSON.parse(cleanedJson);
+    return sanitizeVisionResult(parsed, category);
   } catch {
     return null;
   } finally {
@@ -183,6 +279,7 @@ export async function verifyPhotoWithAi({
       buffer,
       mimeType: sig || mimeType,
       category,
+      description,
     });
   } catch {
     aiVision = null;
@@ -249,21 +346,35 @@ export async function verifyPhotoWithAi({
   let message = '';
   let aiAvailable = false;
 
-  if (aiVision && typeof aiVision.relevant === 'boolean') {
+  if (aiVision) {
     aiAvailable = true;
-    relevant = aiVision.relevant;
-    finalClarity = typeof aiVision.clarityOk === 'boolean' ? aiVision.clarityOk : clarityOk;
-    isBlurry = typeof aiVision.isBlurry === 'boolean' ? aiVision.isBlurry : !finalClarity;
+    relevant =
+      aiVision.relevance === 'relevant'
+        ? true
+        : aiVision.relevance === 'not_relevant'
+          ? false
+          : null;
+    finalClarity = aiVision.image_quality !== 'unusable';
+    isBlurry = aiVision.image_quality === 'blurry' || aiVision.image_quality === 'unusable';
     if (aiVision.detectedCategory && DEPARTMENT_ROUTING[aiVision.detectedCategory]) {
       effectiveCategory = aiVision.detectedCategory;
     }
     severity = aiVision.severity || 'medium';
-    confidence = typeof aiVision.confidence === 'number' ? aiVision.confidence : 0.85;
-    visibleObjects = aiVision.visibleObjects || aiVision.message || null;
+    confidence = aiVision.confidence;
+    const obsParts = [
+      aiVision.detected_objects.length
+        ? `Objects: ${aiVision.detected_objects.join(', ')}`
+        : '',
+      aiVision.observed_damage.length
+        ? `Damage: ${aiVision.observed_damage.join(', ')}`
+        : '',
+    ].filter(Boolean);
+    visibleObjects = obsParts.join(' • ') || aiVision.reason || null;
     uncertainty =
-      aiVision.uncertainty ||
-      'AI analysis is advisory only and cannot conclusively prove image authenticity.';
-    message = aiVision.message || '';
+      aiVision.relevance === 'uncertain' || aiVision.image_quality !== 'clear'
+        ? aiVision.reason || 'Photo requires human staff review.'
+        : 'AI analysis is advisory only and cannot conclusively prove image authenticity.';
+    message = aiVision.reason || '';
     verificationSource = 'gemini-vision';
   } else {
     // Infer routing category from description/filename only if user picked 'other'
@@ -306,6 +417,7 @@ export async function verifyPhotoWithAi({
     uncertainty,
     verificationSource,
     message,
+    structured: aiVision || null,
   };
 
   const assessment = assessEvidence({
@@ -675,6 +787,95 @@ Respond ONLY with valid JSON:
       return { ok: false, statusCode: 504, code: 'timeout', error: 'Voice transcription timed out.' };
     }
     return { ok: false, statusCode: 502, code: 'network_error', error: 'Voice network error.' };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function synthesizeVoiceSpeech({ text, language = 'en' }) {
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!apiKey) {
+    return {
+      ok: false,
+      statusCode: 503,
+      code: 'ai_unavailable',
+      error: 'TTS provider key is not configured on the backend server.',
+    };
+  }
+
+  const cleanText = String(text || '')
+    .replace(/https?:\/\/\S+/gi, '')
+    .replace(/[`*_~#>|]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 1200);
+
+  if (!cleanText) {
+    return { ok: false, statusCode: 400, code: 'invalid_request', error: 'Text is required.' };
+  }
+
+  const model = process.env.GEMINI_TTS_MODEL?.trim() || 'gemini-3.8-flash-tts';
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 30000);
+
+  try {
+    const response = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey,
+        },
+        signal: controller.signal,
+        body: JSON.stringify({
+          contents: [
+            {
+              role: 'user',
+              parts: [
+                {
+                  text:
+                    language === 'or'
+                      ? `Read the following Odia text clearly and naturally in Odia:\n${cleanText}`
+                      : `Read the following English text clearly and calmly:\n${cleanText}`,
+                },
+              ],
+            },
+          ],
+          generationConfig: {
+            responseModalities: ['AUDIO'],
+            speechConfig: {
+              voiceConfig: { prebuiltVoiceConfig: { voiceName: 'Kore' } },
+            },
+          },
+        }),
+      }
+    );
+
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      if (response.status === 429) {
+        return { ok: false, statusCode: 429, code: 'rate_limited', error: 'TTS rate limit reached.' };
+      }
+      return { ok: false, statusCode: 502, code: 'upstream_error', error: 'TTS provider error.' };
+    }
+
+    const inline = (data?.candidates?.[0]?.content?.parts || []).find((p) => p?.inlineData?.data)?.inlineData;
+    if (!inline?.data) {
+      return { ok: false, statusCode: 502, code: 'empty_response', error: 'No audio returned by TTS.' };
+    }
+
+    return {
+      ok: true,
+      audioBase64: inline.data,
+      mimeType: inline.mimeType || 'audio/wav',
+      provider: `Gemini (${model})`,
+    };
+  } catch (error) {
+    if (error instanceof Error && error.name === 'AbortError') {
+      return { ok: false, statusCode: 504, code: 'timeout', error: 'TTS request timed out.' };
+    }
+    return { ok: false, statusCode: 502, code: 'network_error', error: 'TTS network error.' };
   } finally {
     clearTimeout(timer);
   }

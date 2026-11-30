@@ -1172,6 +1172,10 @@ export interface TranslationDictionary {
     statusWarning: string;
     statusInconclusive: string;
     statusUnavailable: string;
+    aiObservedLabel: string;
+    aiUncertainTitle: string;
+    aiUncertainMsg: string;
+    aiRelevanceVerifiedMsg: string;
   };
   emergencyReport: {
     pageTitle: string;

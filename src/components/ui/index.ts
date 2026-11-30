@@ -31,6 +31,8 @@ export type {
 export { LoadingState, EmptyState, ErrorState, OfflineBanner } from './StateViews';
 export { ListenButton } from './ListenButton';
 export type { ListenButtonProps } from './ListenButton';
+export { FieldVoiceHelp } from './FieldVoiceHelp';
+export type { FieldVoiceHelpProps } from './FieldVoiceHelp';
 export { VoiceAssistantBar } from './VoiceAssistantBar';
 export { LanguageSwitcher } from './LanguageSwitcher';
 export { StatusBadge } from './StatusBadge';

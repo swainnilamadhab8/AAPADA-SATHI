@@ -11,6 +11,7 @@ import {
   generateAiSahayataReply,
   isEmergencyPhotoAccepted,
   resolveDepartment,
+  synthesizeVoiceSpeech,
   transcribeAndNormalizeVoice,
   verifyPhotoWithAi,
 } from './aiEngine.mjs';
@@ -118,6 +119,11 @@ const ALLOWED_ORIGINS = new Set([
 function isAllowedOrigin(origin) {
   if (ALLOWED_ORIGINS.has(origin)) return true;
   try {
+    const extraOrigins = String(process.env.CORS_ORIGINS || '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (extraOrigins.includes(origin)) return true;
     const url = new URL(origin);
     const isLoopbackHost = url.hostname === 'localhost' || url.hostname === '127.0.0.1';
     const port = Number(url.port);
@@ -821,6 +827,7 @@ const server = http.createServer(async (req, res) => {
         mimeType: photo.mimeType,
         fileName: photo.fileName,
         category: fields.category || 'other',
+        description: String(fields.description || fields.whatHappened || '').trim(),
         reportLocation,
         knownHashes: db.photoHashes || {},
       });
@@ -1079,6 +1086,7 @@ const server = http.createServer(async (req, res) => {
         mimeType: photo.mimeType,
         fileName: photo.fileName,
         category: fields.category || 'other',
+        description: String(fields.description || fields.whatHappened || '').trim(),
         verifyLocation: false,
         knownHashes: db.photoHashes || {},
       });
@@ -2182,6 +2190,35 @@ const server = http.createServer(async (req, res) => {
         rawTranscript: result.rawTranscript,
         detectedLanguage: result.detectedLanguage,
         targetLanguage: result.targetLanguage,
+        provider: result.provider,
+      });
+    }
+
+    // Global Voice Text-to-Speech Fallback (Gemini TTS for Odia & unsupported devices)
+    if (
+      req.method === 'POST' &&
+      (pathname === '/api/citizen/voice/speak' || pathname === '/api/volunteer/voice/speak')
+    ) {
+      const clientKey = req.socket?.remoteAddress || 'local';
+      if (!checkRateLimit(`tts:${clientKey}`, 30, 5 * 60 * 1000)) {
+        return sendJson(req, res, 429, {
+          error: 'Too many speech requests. Please wait a moment.',
+          code: 'rate_limited',
+        });
+      }
+      const body = await readJsonBody(req);
+      const language = body.language === 'or' ? 'or' : 'en';
+      const text = typeof body.text === 'string' ? body.text.trim() : '';
+      const result = await synthesizeVoiceSpeech({ text, language });
+      if (!result.ok) {
+        return sendJson(req, res, result.statusCode || 502, {
+          error: result.error || 'Speech synthesis failed.',
+          code: result.code || 'tts_failed',
+        });
+      }
+      return sendJson(req, res, 200, {
+        audioBase64: result.audioBase64,
+        mimeType: result.mimeType,
         provider: result.provider,
       });
     }

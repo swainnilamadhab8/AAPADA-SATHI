@@ -2,7 +2,6 @@ import { useEffect, useState } from 'react';
 import { Pause, Play, RotateCcw, Square, Volume2 } from 'lucide-react';
 import { useLanguage } from '../../i18n/LanguageContext';
 import {
-  getVoiceForLanguage,
   isTtsSupported,
   pauseTts,
   resumeTts,
@@ -28,7 +27,7 @@ export function ListenButton({
   const { language } = useLanguage();
   const [state, setState] = useState<'idle' | 'playing' | 'paused'>('idle');
   const [charIndex, setCharIndex] = useState(0);
-  const [missingOdiaVoice, setMissingOdiaVoice] = useState(false);
+  const [playbackError, setPlaybackError] = useState(false);
 
   const supported = isTtsSupported();
 
@@ -40,8 +39,7 @@ export function ListenButton({
 
   const handleListen = () => {
     if (!supported || !text.trim()) return;
-    const { hasNativeVoice } = getVoiceForLanguage(language);
-    setMissingOdiaVoice(language === 'or' && !hasNativeVoice);
+    setPlaybackError(false);
     setCharIndex(0);
     setState('playing');
     const started = speakText(text, language, {
@@ -53,9 +51,13 @@ export function ListenButton({
       onError: () => {
         setState('idle');
         setCharIndex(0);
+        setPlaybackError(true);
       },
     });
-    if (!started) setState('idle');
+    if (!started) {
+      setState('idle');
+      setPlaybackError(true);
+    }
   };
 
   const handlePauseResume = () => {
@@ -153,11 +155,11 @@ export function ListenButton({
         </div>
       )}
 
-      {missingOdiaVoice && state !== 'idle' && (
-        <p className="text-[11px] text-amber-800">
+      {playbackError && (
+        <p role="alert" className="text-[11px] font-medium text-amber-800">
           {language === 'or'
-            ? 'ଏହି ଡିଭାଇସ୍‌ରେ ଓଡ଼ିଆ ଭଏସ୍ ଇନଷ୍ଟଲ୍ ନାହିଁ; ଉପଲବ୍ଧ ସ୍ପିଚ୍ ବ୍ୟବହାର ହେଉଛି।'
-            : 'Native Odia voice is not installed on this browser; using fallback speech output.'}
+            ? 'ଏହି ଡିଭାଇସ୍‌ରେ ଅଡିଓ ଚାଲିପାରିଲା ନାହିଁ। ଦୟାକରି ଇଣ୍ଟରନେଟ୍ ଯାଞ୍ଚ କରନ୍ତୁ କିମ୍ବା ତଳେ ଲେଖା ପଢ଼ନ୍ତୁ।'
+            : 'Voice playback is unavailable right now. Please check your connection or read the text.'}
         </p>
       )}
     </div>

@@ -1240,6 +1240,11 @@ export const or: TranslationDictionary = {
     statusWarning: 'ସତର୍କତା',
     statusInconclusive: 'ଅନିଶ୍ଚିତ',
     statusUnavailable: 'ଉପଲବ୍ଧ ନାହିଁ',
+    aiObservedLabel: 'ଫଟୋରେ AI ଯାହା ଦେଖିଲା:',
+    aiUncertainTitle: 'କର୍ମଚାରୀଙ୍କ ସମୀକ୍ଷା ପାଇଁ ଫଟୋ ରଖାଗଲା',
+    aiUncertainMsg:
+      'ଆମେ ଏହି ଫଟୋକୁ ନିଶ୍ଚିତ ଭାବେ ଯାଞ୍ଚ କରିପାରିଲୁ ନାହିଁ। ଆପଣଙ୍କ ରିପୋର୍ଟ କର୍ମଚାରୀଙ୍କ ସମୀକ୍ଷା ପାଇଁ ପଠାଯାଇପାରିବ।',
+    aiRelevanceVerifiedMsg: 'ଫଟୋଟି ବାଛିଥିବା କ୍ଷତି ବର୍ଗ ସହ ମେଳ ଖାଉଛି।',
   },
   emergencyReport: {
     pageTitle: 'ଜରୁରୀ ରିପୋର୍ଟ',
