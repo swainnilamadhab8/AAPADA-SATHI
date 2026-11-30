@@ -177,7 +177,7 @@ export function IncidentMapPage() {
               Disaster Hotspot &amp; Incident Map
             </h1>
             <p className="text-xs font-bold text-amber-800 mt-0.5">
-              Citizen Report Concentration — not a verified disaster severity map.
+              Citizen Report Hotspots — based on submitted reports, not confirmed disaster severity.
             </p>
           </div>
           <span className="rounded-full bg-blue-50 border border-blue-200 px-3 py-1 text-xs font-bold text-blue-900">

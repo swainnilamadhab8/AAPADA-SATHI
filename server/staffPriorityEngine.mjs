@@ -25,7 +25,7 @@ export function getReportSubmissionChannel(report) {
 
 export function isResolvedStatus(status) {
   const s = String(status || '').toLowerCase();
-  return s === 'resolved' || s === 'rejected';
+  return s === 'resolved' || s === 'rejected' || s === 'closed' || s === 'referred_to_authority';
 }
 
 function haversineMeters(lat1, lon1, lat2, lon2) {

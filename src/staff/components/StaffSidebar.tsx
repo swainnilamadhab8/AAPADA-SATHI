@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import {
   Activity,
   AlertTriangle,
+  BarChart3,
   Building2,
   ChevronLeft,
   ChevronRight,
@@ -47,6 +48,7 @@ export const STAFF_NAV_ITEMS: NavItem[] = [
   { to: '/demo-staff/shelter-complaints', label: 'Shelter Complaints', icon: Building2 },
   { to: '/demo-staff/map', label: 'Incident Map', icon: MapPin },
   { to: '/demo-staff/clusters', label: 'Incident Clusters', icon: Layers },
+  { to: '/demo-staff/analytics', label: 'Situation Overview', icon: BarChart3 },
   { to: '/demo-staff/history', label: 'History', icon: History },
 ];
 

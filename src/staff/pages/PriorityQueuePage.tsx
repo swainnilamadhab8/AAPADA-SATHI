@@ -11,16 +11,33 @@ import {
   type BackendStaffReportSummary,
 } from '../services/staffBackendService';
 
-type QueueFilter = 'all' | 'critical' | 'high' | 'medium' | 'normal' | 'pending' | 'reviewed';
+type QueueFilter =
+  | 'all'
+  | 'my_assigned'
+  | 'critical'
+  | 'high'
+  | 'medium'
+  | 'normal'
+  | 'new'
+  | 'in_progress'
+  | 'waiting_for_info'
+  | 'escalated'
+  | 'resolved'
+  | 'pending'
+  | 'reviewed';
 
 const FILTER_OPTIONS: Array<{ id: QueueFilter; label: string }> = [
   { id: 'all', label: 'All' },
+  { id: 'my_assigned', label: 'My Assigned' },
   { id: 'critical', label: 'Critical' },
   { id: 'high', label: 'High' },
   { id: 'medium', label: 'Medium' },
   { id: 'normal', label: 'Normal' },
-  { id: 'pending', label: 'Pending' },
-  { id: 'reviewed', label: 'Reviewed' },
+  { id: 'new', label: 'New' },
+  { id: 'in_progress', label: 'In Progress' },
+  { id: 'waiting_for_info', label: 'Waiting for Information' },
+  { id: 'escalated', label: 'Escalated' },
+  { id: 'resolved', label: 'Resolved' },
 ];
 
 export function PriorityQueuePage() {
@@ -66,6 +83,18 @@ export function PriorityQueuePage() {
   const filteredReports = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return reports.filter((r) => {
+      if (filter === 'my_assigned' && r.assignment?.assignedStaffId !== session?.staffId) {
+        return false;
+      }
+      if (filter === 'new' && !['submitted', 'received', 'forwarded'].includes(r.status)) {
+        return false;
+      }
+      if (filter === 'in_progress' && r.ownershipStatus !== 'in_progress') return false;
+      if (filter === 'waiting_for_info' && r.ownershipStatus !== 'waiting_for_info') return false;
+      if (filter === 'escalated' && r.ownershipStatus !== 'escalated' && !r.escalatedToBoth) {
+        return false;
+      }
+      if (filter === 'resolved' && !isReportClosed(r.status)) return false;
       if (filter === 'pending' && isReportClosed(r.status)) return false;
       if (
         filter === 'reviewed' &&
@@ -84,7 +113,7 @@ export function PriorityQueuePage() {
         (r.referenceId || r.id).toLowerCase().includes(q)
       );
     });
-  }, [filter, reports, searchQuery]);
+  }, [filter, reports, searchQuery, session?.staffId]);
 
   const isGuestOfficer = session?.role === 'Operations Officer';
 

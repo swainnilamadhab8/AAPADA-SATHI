@@ -18,6 +18,10 @@ import {
 import { PROTOTYPE_ODISHA_LOCATIONS } from './locationsData.mjs';
 import { parseMultipart } from './multipart.mjs';
 import {
+  computeSituationOverview,
+  generateAiSituationBrief,
+} from './staffAnalyticsEngine.mjs';
+import {
   CLUSTER_STATUSES,
   computeHotspotAnalysis,
   hydrateClusterWithReports,
@@ -116,6 +120,39 @@ function isReportAllowedForStaffRole(report, role) {
   return false;
 }
 
+function deriveOwnershipStatus(r) {
+  const st = String(r.status || '').toLowerCase();
+  if (st === 'closed') return 'closed';
+  if (st === 'resolved') return 'resolved';
+  if (st === 'referred_to_authority') return 'referred';
+  if (r.ownershipStatus === 'escalated' || r.escalation) return 'escalated';
+  if (st === 'info_required') return 'waiting_for_info';
+  if (st === 'in_progress' || st === 'action_taken') return 'in_progress';
+  if (r.ownershipStatus) return r.ownershipStatus;
+  if (r.assignment?.assignedStaffId) return 'assigned';
+  return 'unassigned';
+}
+
+function deriveNextRequiredAction(r, ownershipStatus) {
+  if (ownershipStatus === 'resolved') return 'Resolved — no further action';
+  if (ownershipStatus === 'referred') return 'Referred to another authority';
+  if (ownershipStatus === 'closed') return 'Closed';
+  if (ownershipStatus === 'waiting_for_info') return 'Await citizen follow-up';
+  if (ownershipStatus === 'escalated') return 'Urgent supervisor/desk review';
+  if (ownershipStatus === 'in_progress') return 'Complete field response & resolve';
+  if (ownershipStatus === 'assigned') return 'Start working or verify';
+  return 'Assign or accept case';
+}
+
+function hasGuestContact(r) {
+  return Boolean(
+    r.contact ||
+      r.phone ||
+      r.reporterContact ||
+      r.missingPersonDetails?.reporterContact
+  );
+}
+
 function buildStaffReportSummary(r, clusterMap) {
   const cluster = clusterMap.get(r.id) || null;
   const priorityInfo = getEffectivePriority(r, cluster ? cluster.reportCount : 1);
@@ -127,15 +164,24 @@ function buildStaffReportSummary(r, clusterMap) {
       : aiRelevant === true
         ? 'Verified'
         : 'Needs Review';
+  const ownershipStatus = deriveOwnershipStatus(r);
 
   return {
     id: r.id,
     referenceId: r.referenceId,
     ownerId: r.ownerId || 'guest',
+    isDemoData: Boolean(r.isDemoData),
     submissionChannel: getReportSubmissionChannel(r),
     assignedQueueRole: r.assignedQueueRole || null,
     handedOverFrom: r.handedOverFrom || null,
     escalatedToBoth: Boolean(r.escalatedToBoth),
+    ownershipStatus,
+    assignment: r.assignment || null,
+    escalation: r.escalation || null,
+    resolution: r.resolution || null,
+    referral: r.referral || null,
+    nextRequiredAction: deriveNextRequiredAction(r, ownershipStatus),
+    guestContactAvailable: hasGuestContact(r),
     category: r.category,
     damageCategory: r.damageCategory,
     title: r.title,
@@ -1517,6 +1563,212 @@ const server = http.createServer(async (req, res) => {
       };
     };
 
+    if (req.method === 'POST' && pathname === '/api/staff/demo/seed') {
+      if (!staffSessionUser) return sendJson(req, res, 401, { error: 'Unauthorized' });
+      const demoAllowed =
+        process.env.NODE_ENV !== 'production' || process.env.ALLOW_DEMO_MODE === 'true';
+      if (!demoAllowed) {
+        return sendJson(req, res, 403, { error: 'Demo seeding is disabled in production.' });
+      }
+      const now = new Date().toISOString();
+      const samples = [
+        {
+          id: 'demo-rep-crit-1',
+          referenceId: 'ODC-DEMO-CRIT-01',
+          isDemoData: true,
+          ownerId: 'guest',
+          category: 'emergency',
+          damageCategory: 'medical_emergency',
+          title: 'DEMO: Medical Emergency — Puri Coast',
+          description: 'Elderly person collapsed with breathing difficulty; urgent medical assistance requested.',
+          status: 'submitted',
+          locationLabel: 'Puri',
+          district: 'Puri',
+          latitude: 19.8135,
+          longitude: 85.8312,
+          submittedAt: now,
+          updatedAt: now,
+          evidence: [],
+          timeline: [{ status: 'submitted', timestamp: now, explanation: 'Demo guest emergency report submitted.' }],
+        },
+        {
+          id: 'demo-rep-shelter-1',
+          referenceId: 'ODC-DEMO-SHLT-01',
+          isDemoData: true,
+          ownerId: 'guest',
+          category: 'shelter_complaint',
+          title: 'DEMO: Shelter Water & Food Shortage — Konark',
+          description: 'Overcrowded cyclone shelter reporting drinking water and food shortage.',
+          status: 'under_review',
+          locationLabel: 'Konark',
+          district: 'Puri',
+          latitude: 19.8876,
+          longitude: 86.0945,
+          submittedAt: now,
+          updatedAt: now,
+          evidence: [],
+          timeline: [{ status: 'under_review', timestamp: now, explanation: 'Demo shelter complaint queued for review.' }],
+        },
+        {
+          id: 'demo-rep-bridge-1',
+          referenceId: 'ODC-DEMO-BRG-01',
+          isDemoData: true,
+          ownerId: 'guest',
+          category: 'damage',
+          damageCategory: 'road_damage',
+          title: 'DEMO: Bridge Approach Damage — Cuttack',
+          description: 'Mahanadi bridge approach road cracked and unsafe for buses.',
+          status: 'submitted',
+          locationLabel: 'Cuttack',
+          district: 'Cuttack',
+          latitude: 20.4625,
+          longitude: 85.883,
+          submittedAt: now,
+          updatedAt: now,
+          evidence: [],
+          timeline: [{ status: 'submitted', timestamp: now, explanation: 'Demo bridge damage report submitted.' }],
+        },
+        {
+          id: 'demo-rep-bridge-2',
+          referenceId: 'ODC-DEMO-BRG-02',
+          isDemoData: true,
+          ownerId: 'guest',
+          category: 'damage',
+          damageCategory: 'road_damage',
+          title: 'DEMO: Bridge Approach Damage — Cuttack',
+          description: 'Approach road of Mahanadi bridge damaged and traffic halted.',
+          status: 'submitted',
+          locationLabel: 'Cuttack',
+          district: 'Cuttack',
+          latitude: 20.4628,
+          longitude: 85.8833,
+          submittedAt: now,
+          updatedAt: now,
+          evidence: [],
+          timeline: [{ status: 'submitted', timestamp: now, explanation: 'Demo bridge damage report submitted.' }],
+        },
+        {
+          id: 'demo-rep-personal-1',
+          referenceId: 'ODC-DEMO-PERS-01',
+          isDemoData: true,
+          ownerId: 'citizen-demo-1',
+          category: 'damage',
+          damageCategory: 'house_damage',
+          title: 'DEMO: Personal House Damage — Khordha',
+          description: 'Asbestos roof sheet damaged by cyclone wind; no immediate danger.',
+          status: 'in_progress',
+          ownershipStatus: 'in_progress',
+          locationLabel: 'Khordha',
+          district: 'Khordha',
+          latitude: 20.186,
+          longitude: 85.622,
+          submittedAt: now,
+          updatedAt: now,
+          evidence: [],
+          timeline: [
+            { status: 'submitted', timestamp: now, explanation: 'Demo personal damage report submitted.' },
+            { status: 'in_progress', timestamp: now, explanation: 'Assigned and work started by Case Officer.' },
+          ],
+        },
+        {
+          id: 'demo-rep-norm-1',
+          referenceId: 'ODC-DEMO-NORM-01',
+          isDemoData: true,
+          ownerId: 'guest',
+          category: 'damage',
+          damageCategory: 'tree_damage',
+          severity: 'minor',
+          title: 'DEMO: Minor Tree Branch — Bhubaneswar',
+          description: 'Fallen tree branch beside park lane, no immediate threat.',
+          status: 'submitted',
+          locationLabel: 'Bhubaneswar',
+          district: 'Khordha',
+          submittedAt: now,
+          updatedAt: now,
+          evidence: [],
+          timeline: [{ status: 'submitted', timestamp: now, explanation: 'Demo minor report submitted.' }],
+        },
+      ];
+
+      let seededCount = 0;
+      for (const s of samples) {
+        if (!db.reports.some((r) => r.id === s.id)) {
+          applyAiPriorityToReport(s, computeRulePriority(s, 1));
+          if (s.aiPriority?.level === 'critical') s.escalatedToBoth = true;
+          db.reports.unshift(s);
+          seededCount += 1;
+        }
+      }
+      syncAndPersistClusters(db);
+      saveDb(db);
+      return sendJson(req, res, 200, { ok: true, seededCount });
+    }
+
+    if (req.method === 'POST' && pathname === '/api/staff/demo/reset') {
+      if (!staffSessionUser) return sendJson(req, res, 401, { error: 'Unauthorized' });
+      const demoAllowed =
+        process.env.NODE_ENV !== 'production' || process.env.ALLOW_DEMO_MODE === 'true';
+      if (!demoAllowed) {
+        return sendJson(req, res, 403, { error: 'Demo reset is disabled in production.' });
+      }
+      const body = await readJsonBody(req);
+      if (body.confirm !== true) {
+        return sendJson(req, res, 400, { error: 'Explicit confirmation is required to reset demo data.' });
+      }
+      const demoIds = new Set((db.reports || []).filter((r) => r.isDemoData === true).map((r) => r.id));
+      const beforeCount = (db.reports || []).length;
+      db.reports = (db.reports || []).filter((r) => r.isDemoData !== true);
+      const removedCount = beforeCount - db.reports.length;
+      db.incidentClusters = (db.incidentClusters || [])
+        .map((cl) => ({
+          ...cl,
+          reportIds: (cl.reportIds || []).filter((rid) => !demoIds.has(rid)),
+        }))
+        .filter((cl) => cl.reportIds.length > 0);
+      saveDb(db);
+      return sendJson(req, res, 200, { ok: true, removedCount });
+    }
+
+    if (req.method === 'GET' && pathname === '/api/staff/situation-overview') {
+      if (!staffSessionUser) return sendJson(req, res, 401, { error: 'Unauthorized' });
+      const { allowedReports, clusters } = getRoleHydratedClusters(staffSessionUser.role);
+      const filters = {
+        dateRange: url.searchParams.get('dateRange') || 'all',
+        category: url.searchParams.get('category') || 'all',
+        priority: url.searchParams.get('priority') || 'all',
+        status: url.searchParams.get('status') || 'all',
+        area: url.searchParams.get('area') || 'all',
+      };
+      const overview = computeSituationOverview(
+        allowedReports,
+        clusters,
+        filters,
+        staffSessionUser.role
+      );
+      return sendJson(req, res, 200, overview);
+    }
+
+    if (req.method === 'POST' && pathname === '/api/staff/situation-overview/ai-brief') {
+      if (!staffSessionUser) return sendJson(req, res, 401, { error: 'Unauthorized' });
+      const body = await readJsonBody(req);
+      const { allowedReports, clusters } = getRoleHydratedClusters(staffSessionUser.role);
+      const filters = {
+        dateRange: String(body.dateRange || 'all'),
+        category: String(body.category || 'all'),
+        priority: String(body.priority || 'all'),
+        status: String(body.status || 'all'),
+        area: String(body.area || 'all'),
+      };
+      const overview = computeSituationOverview(
+        allowedReports,
+        clusters,
+        filters,
+        staffSessionUser.role
+      );
+      const brief = await generateAiSituationBrief(overview);
+      return sendJson(req, res, 200, brief);
+    }
+
     if (req.method === 'GET' && pathname === '/api/staff/hotspots') {
       if (!staffSessionUser) return sendJson(req, res, 401, { error: 'Unauthorized' });
       const { allowedReports, clusters } = getRoleHydratedClusters(staffSessionUser.role);
@@ -1779,6 +2031,70 @@ const server = http.createServer(async (req, res) => {
       return sendJson(req, res, 200, db.reliefApplications || []);
     }
 
+    if (req.method === 'GET' && pathname === '/api/staff/eligible-staff') {
+      if (!staffSessionUser) return sendJson(req, res, 401, { error: 'Unauthorized' });
+      const list = STAFF_ACCOUNTS.map((s) => ({
+        id: s.id,
+        staffId: s.staffId,
+        name: s.name,
+        role: s.role,
+        department: s.department,
+        badgeId: s.badgeId,
+      }));
+      return sendJson(req, res, 200, list);
+    }
+
+    if (req.method === 'GET' && pathname === '/api/staff/operations-summary') {
+      if (!staffSessionUser) return sendJson(req, res, 401, { error: 'Unauthorized' });
+      const allowedReports = (db.reports || []).filter((r) =>
+        isReportAllowedForStaffRole(r, staffSessionUser.role)
+      );
+      const todayStr = new Date().toISOString().slice(0, 10);
+      let myAssignedCases = 0;
+      let unassignedCriticalReports = 0;
+      let inProgress = 0;
+      let waitingForInformation = 0;
+      let escalatedCases = 0;
+      let resolvedToday = 0;
+
+      for (const r of allowedReports) {
+        const ownership = deriveOwnershipStatus(r);
+        const closed = ['resolved', 'referred', 'closed'].includes(ownership) || r.status === 'rejected';
+        const { effectivePriority } = getEffectivePriority(r, 1);
+
+        if (!closed && r.assignment?.assignedStaffId === staffSessionUser.staffId) {
+          myAssignedCases += 1;
+        }
+        if (!closed && ownership === 'unassigned' && effectivePriority === 'critical') {
+          unassignedCriticalReports += 1;
+        }
+        if (ownership === 'in_progress') {
+          inProgress += 1;
+        }
+        if (ownership === 'waiting_for_info') {
+          waitingForInformation += 1;
+        }
+        if (!closed && (ownership === 'escalated' || r.escalatedToBoth)) {
+          escalatedCases += 1;
+        }
+        if (
+          (ownership === 'resolved' || ownership === 'referred' || ownership === 'closed') &&
+          String(r.resolution?.resolvedAt || r.referral?.referredAt || r.updatedAt || '').slice(0, 10) === todayStr
+        ) {
+          resolvedToday += 1;
+        }
+      }
+
+      return sendJson(req, res, 200, {
+        myAssignedCases,
+        unassignedCriticalReports,
+        inProgress,
+        waitingForInformation,
+        escalatedCases,
+        resolvedToday,
+      });
+    }
+
     if (req.method === 'GET' && pathname === '/api/staff/priority-stats') {
       if (!staffSessionUser) return sendJson(req, res, 401, { error: 'Unauthorized' });
       const allowedReports = (db.reports || []).filter((r) =>
@@ -1832,6 +2148,296 @@ const server = http.createServer(async (req, res) => {
         allowedReports.map((r) => buildStaffReportSummary(r, clusterMap))
       );
       return sendJson(req, res, 200, items);
+    }
+
+    if (
+      req.method === 'POST' &&
+      pathname.startsWith('/api/staff/reports/') &&
+      pathname.endsWith('/assign')
+    ) {
+      if (!staffSessionUser) return sendJson(req, res, 401, { error: 'Unauthorized' });
+      const id = decodeURIComponent(
+        pathname.replace('/api/staff/reports/', '').replace('/assign', '')
+      );
+      const report = (db.reports || []).find((r) => r.id === id || r.referenceId === id);
+      if (!report) return sendJson(req, res, 404, { error: 'Not found' });
+      if (!isReportAllowedForStaffRole(report, staffSessionUser.role)) {
+        return sendJson(req, res, 403, { error: 'Forbidden for current staff role' });
+      }
+      const body = await readJsonBody(req);
+      const targetStaffId = String(body.targetStaffId || '').trim().toUpperCase();
+      const reason = String(body.reason || '').trim();
+      const targetStaff = STAFF_ACCOUNTS.find((s) => s.staffId === targetStaffId);
+      if (!targetStaff) {
+        return sendJson(req, res, 400, { error: 'Invalid target staff member.' });
+      }
+      const channel = getReportSubmissionChannel(report);
+      const isUrgentEscalated = Boolean(report.escalatedToBoth || report.escalation);
+      // Enforce permission: Operations Officer cannot assign normal personal reports; Administrator cannot assign normal guest reports unless escalated or supervisor reassign
+      if (
+        staffSessionUser.role === 'Operations Officer' &&
+        targetStaff.role !== 'Operations Officer' &&
+        !isUrgentEscalated
+      ) {
+        return sendJson(req, res, 403, {
+          error: 'Guest Report Officer can only assign guest cases to Guest desk unless escalated.',
+        });
+      }
+      if (
+        channel === 'guest' &&
+        targetStaff.role === 'Administrator' &&
+        !isUrgentEscalated &&
+        staffSessionUser.role !== 'Administrator'
+      ) {
+        return sendJson(req, res, 403, {
+          error: 'Guest report cannot be assigned to Personal Case Officer without escalation.',
+        });
+      }
+
+      const now = new Date().toISOString();
+      report.assignment = {
+        reportId: report.id,
+        assignedStaffId: targetStaff.staffId,
+        assignedStaffName: targetStaff.name,
+        assignedStaffRole: targetStaff.role,
+        assignedAt: now,
+        assigningStaffId: staffSessionUser.staffId,
+        assigningStaffName: staffSessionUser.name,
+        reason: reason || undefined,
+      };
+      report.ownershipStatus = 'assigned';
+      report.assignedQueueRole = targetStaff.role;
+      if (['submitted', 'received', 'forwarded'].includes(report.status)) {
+        report.status = 'under_review';
+      }
+      report.reviewedBy = staffSessionUser.name;
+      report.reviewedAt = now;
+      report.updatedAt = now;
+      if (!report.evidenceVerification) {
+        report.evidenceVerification = { verificationHistory: [], staffDecision: null };
+      }
+      report.evidenceVerification.verificationHistory = [
+        ...(report.evidenceVerification.verificationHistory || []),
+        {
+          actor: `${staffSessionUser.name} (${staffSessionUser.role})`,
+          action: `case_assigned -> ${targetStaff.name} (${targetStaff.staffId})`,
+          note: reason || 'Assigned for review and action.',
+          timestamp: now,
+        },
+      ];
+      report.timeline = [
+        ...(report.timeline || []),
+        {
+          status: report.status,
+          timestamp: now,
+          explanation: `Case assigned to ${targetStaff.name} (${targetStaff.staffId}) by ${staffSessionUser.name}${reason ? `: ${reason}` : '.'}`,
+        },
+      ];
+      saveDb(db);
+      return sendJson(req, res, 200, {
+        ...sanitizeReportForStaffRole(report, staffSessionUser.role),
+        ownershipStatus: deriveOwnershipStatus(report),
+        assignment: report.assignment,
+      });
+    }
+
+    if (
+      req.method === 'POST' &&
+      pathname.startsWith('/api/staff/reports/') &&
+      pathname.endsWith('/case-action')
+    ) {
+      if (!staffSessionUser) return sendJson(req, res, 401, { error: 'Unauthorized' });
+      const id = decodeURIComponent(
+        pathname.replace('/api/staff/reports/', '').replace('/case-action', '')
+      );
+      const report = (db.reports || []).find((r) => r.id === id || r.referenceId === id);
+      if (!report) return sendJson(req, res, 404, { error: 'Not found' });
+      if (!isReportAllowedForStaffRole(report, staffSessionUser.role)) {
+        return sendJson(req, res, 403, { error: 'Forbidden for current staff role' });
+      }
+      const body = await readJsonBody(req);
+      const action = String(body.action || '').trim().toLowerCase();
+      const note = String(body.note || '').trim();
+      const reason = String(body.reason || '').trim();
+      const now = new Date().toISOString();
+
+      if (!report.evidenceVerification) {
+        report.evidenceVerification = { verificationHistory: [], staffDecision: null };
+      }
+
+      const prevStatus = report.status;
+      let auditAction = '';
+      let auditNote = note || reason;
+      let timelineExplanation = '';
+
+      if (action === 'accept') {
+        report.assignment = {
+          reportId: report.id,
+          assignedStaffId: staffSessionUser.staffId,
+          assignedStaffName: staffSessionUser.name,
+          assignedStaffRole: staffSessionUser.role,
+          assignedAt: now,
+          assigningStaffId: staffSessionUser.staffId,
+          assigningStaffName: staffSessionUser.name,
+          reason: note || 'Accepted by staff member.',
+        };
+        report.ownershipStatus = 'assigned';
+        if (['submitted', 'received', 'forwarded'].includes(report.status)) {
+          report.status = 'under_review';
+        }
+        auditAction = 'case_accepted';
+        timelineExplanation = `Case accepted by ${staffSessionUser.name} (${staffSessionUser.staffId}).`;
+      } else if (action === 'start_working') {
+        if (!report.assignment?.assignedStaffId) {
+          report.assignment = {
+            reportId: report.id,
+            assignedStaffId: staffSessionUser.staffId,
+            assignedStaffName: staffSessionUser.name,
+            assignedStaffRole: staffSessionUser.role,
+            assignedAt: now,
+            assigningStaffId: staffSessionUser.staffId,
+            assigningStaffName: staffSessionUser.name,
+          };
+        }
+        report.ownershipStatus = 'in_progress';
+        report.status = 'in_progress';
+        auditAction = `work_started: ${prevStatus} -> in_progress`;
+        timelineExplanation = `Work started by ${staffSessionUser.name}${note ? `: ${note}` : '.'}`;
+      } else if (action === 'request_info') {
+        if (!note) {
+          return sendJson(req, res, 400, { error: 'Please specify what additional information is needed.' });
+        }
+        const channel = getReportSubmissionChannel(report);
+        const guestNoContact = channel === 'guest' && !hasGuestContact(report);
+        report.ownershipStatus = 'waiting_for_info';
+        report.status = 'info_required';
+        auditAction = `info_requested: ${prevStatus} -> info_required`;
+        auditNote = guestNoContact
+          ? `${note} [Note: Guest submission has no verified return contact; follow-up limited.]`
+          : note;
+        timelineExplanation = `Additional information requested by ${staffSessionUser.name}: ${note}`;
+      } else if (action === 'escalate') {
+        if (!reason) {
+          return sendJson(req, res, 400, { error: 'An escalation reason is required.' });
+        }
+        report.ownershipStatus = 'escalated';
+        report.escalatedToBoth = true;
+        report.escalation = {
+          reason,
+          note: note || undefined,
+          escalatedByStaffId: staffSessionUser.staffId,
+          escalatedByName: staffSessionUser.name,
+          escalatedAt: now,
+        };
+        auditAction = 'case_escalated';
+        auditNote = `${reason}${note ? ` — ${note}` : ''}`;
+        timelineExplanation = `Case escalated by ${staffSessionUser.name}: ${reason}`;
+      } else if (action === 'resolve') {
+        const resolutionDescription = String(body.resolutionDescription || note || '').trim();
+        const actionTaken = String(body.actionTaken || '').trim();
+        if (!resolutionDescription || !actionTaken) {
+          return sendJson(req, res, 400, {
+            error: 'Both resolution description and action taken are required.',
+          });
+        }
+        report.ownershipStatus = 'resolved';
+        report.status = 'resolved';
+        report.resolution = {
+          resolutionDescription,
+          actionTaken,
+          resolvedAt: now,
+          resolvedByStaffId: staffSessionUser.staffId,
+          resolvedByName: staffSessionUser.name,
+        };
+        auditAction = `case_resolved: ${prevStatus} -> resolved`;
+        auditNote = `Action: ${actionTaken}. Summary: ${resolutionDescription}`;
+        timelineExplanation = `Marked Resolved by ${staffSessionUser.name}: ${actionTaken}`;
+      } else if (action === 'refer') {
+        const authority = String(body.referredAuthority || body.actionTaken || '').trim();
+        const description = String(body.resolutionDescription || note || '').trim();
+        if (!authority || !description) {
+          return sendJson(req, res, 400, {
+            error: 'Target authority and referral explanation are required.',
+          });
+        }
+        report.ownershipStatus = 'referred';
+        report.status = 'referred_to_authority';
+        report.referral = {
+          authority,
+          description,
+          referredAt: now,
+          referredByStaffId: staffSessionUser.staffId,
+          referredByName: staffSessionUser.name,
+        };
+        auditAction = `referred_to_authority: ${prevStatus} -> referred_to_authority`;
+        auditNote = `Referred to ${authority}: ${description}`;
+        timelineExplanation = `Referred to ${authority} by ${staffSessionUser.name}: ${description}`;
+      } else if (action === 'close') {
+        if (!note) {
+          return sendJson(req, res, 400, { error: 'A closing note is required.' });
+        }
+        report.ownershipStatus = 'closed';
+        report.status = 'closed';
+        auditAction = `case_closed: ${prevStatus} -> closed`;
+        timelineExplanation = `Case closed by ${staffSessionUser.name}: ${note}`;
+      } else if (action === 'transfer') {
+        const targetStaffId = String(body.targetStaffId || '').trim().toUpperCase();
+        const targetStaff = STAFF_ACCOUNTS.find((s) => s.staffId === targetStaffId);
+        if (!targetStaff) {
+          return sendJson(req, res, 400, { error: 'Invalid target staff member.' });
+        }
+        if (!reason) {
+          return sendJson(req, res, 400, { error: 'A transfer reason is required.' });
+        }
+        report.handedOverFrom = staffSessionUser.role;
+        report.assignedQueueRole = targetStaff.role;
+        report.assignment = {
+          reportId: report.id,
+          assignedStaffId: targetStaff.staffId,
+          assignedStaffName: targetStaff.name,
+          assignedStaffRole: targetStaff.role,
+          assignedAt: now,
+          assigningStaffId: staffSessionUser.staffId,
+          assigningStaffName: staffSessionUser.name,
+          reason,
+        };
+        report.ownershipStatus = 'assigned';
+        auditAction = `case_transferred -> ${targetStaff.name} (${targetStaff.staffId})`;
+        auditNote = reason;
+        timelineExplanation = `Transferred to ${targetStaff.name} by ${staffSessionUser.name}: ${reason}`;
+      } else {
+        return sendJson(req, res, 400, { error: 'Unsupported case action.' });
+      }
+
+      report.reviewedBy = staffSessionUser.name;
+      report.reviewedAt = now;
+      report.updatedAt = now;
+      report.evidenceVerification.verificationHistory = [
+        ...(report.evidenceVerification.verificationHistory || []),
+        {
+          actor: `${staffSessionUser.name} (${staffSessionUser.role})`,
+          action: auditAction,
+          note: auditNote || undefined,
+          timestamp: now,
+        },
+      ];
+      report.timeline = [
+        ...(report.timeline || []),
+        {
+          status: report.status,
+          timestamp: now,
+          explanation: timelineExplanation,
+        },
+      ];
+      saveDb(db);
+      return sendJson(req, res, 200, {
+        ...sanitizeReportForStaffRole(report, staffSessionUser.role),
+        ownershipStatus: deriveOwnershipStatus(report),
+        assignment: report.assignment || null,
+        escalation: report.escalation || null,
+        resolution: report.resolution || null,
+        referral: report.referral || null,
+      });
     }
 
     if (
@@ -2090,6 +2696,8 @@ const server = http.createServer(async (req, res) => {
         'in_progress',
         'action_taken',
         'resolved',
+        'referred_to_authority',
+        'closed',
         'rejected',
       ];
       const requestedStatus = String(body.status || report.status || 'under_review').trim();
@@ -2182,6 +2790,13 @@ const server = http.createServer(async (req, res) => {
       return sendJson(req, res, 200, {
         ...sanitized,
         submissionChannel: getReportSubmissionChannel(report),
+        ownershipStatus: deriveOwnershipStatus(report),
+        assignment: report.assignment || null,
+        escalation: report.escalation || null,
+        resolution: report.resolution || null,
+        referral: report.referral || null,
+        guestContactAvailable: hasGuestContact(report),
+        nextRequiredAction: deriveNextRequiredAction(report, deriveOwnershipStatus(report)),
         aiPriority: priorityInfo.aiPriority,
         effectivePriority: priorityInfo.effectivePriority,
         staffPriorityOverride: priorityInfo.staffPriorityOverride,

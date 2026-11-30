@@ -9,10 +9,16 @@ import { StaffLayout } from '../layouts/StaffLayout';
 import {
   fetchLiveStaffReports,
   fetchStaffClusters,
+  fetchStaffOperationsSummary,
   fetchStaffReliefApplications,
+  formatBackendCategory,
+  formatBackendStatus,
   isReportClosed,
+  resetStaffDemoData,
+  seedStaffDemoData,
   type BackendStaffReportSummary,
   type StaffIncidentCluster,
+  type StaffOperationsSummary,
 } from '../services/staffBackendService';
 import type { StaffPriorityLevel } from '../types/staff';
 
@@ -23,6 +29,7 @@ export function StaffOverview() {
 
   const [reports, setReports] = useState<BackendStaffReportSummary[]>([]);
   const [clusters, setClusters] = useState<StaffIncidentCluster[]>([]);
+  const [opsSummary, setOpsSummary] = useState<StaffOperationsSummary | null>(null);
   const [reliefCount, setReliefCount] = useState<number>(0);
   const [loading, setLoading] = useState(true);
   const [errorState, setErrorState] = useState<{ status: number; error: string } | null>(null);
@@ -31,12 +38,13 @@ export function StaffOverview() {
   const loadData = useCallback(async () => {
     setLoading(true);
     setErrorState(null);
-    const [repRes, clRes, relRes] = await Promise.all([
+    const [repRes, clRes, relRes, opsRes] = await Promise.all([
       fetchLiveStaffReports(),
       fetchStaffClusters(),
       isGuestOfficer
         ? Promise.resolve({ ok: true as const, applications: [] })
         : fetchStaffReliefApplications(),
+      fetchStaffOperationsSummary(),
     ]);
     setLoading(false);
     if (!repRes.ok) {
@@ -46,6 +54,7 @@ export function StaffOverview() {
     setReports(repRes.reports);
     if (clRes.ok) setClusters(clRes.clusters);
     if (relRes.ok) setReliefCount(relRes.applications.length);
+    if (opsRes.ok) setOpsSummary(opsRes.summary);
   }, [isGuestOfficer]);
 
   useEffect(() => {
@@ -103,6 +112,16 @@ export function StaffOverview() {
   }, [isGuestOfficer, priorityCounts, reliefCount, reports]);
 
   const attentionReports = useMemo(() => openReports.slice(0, 6), [openReports]);
+
+  const myAssignedReports = useMemo(
+    () =>
+      reports.filter(
+        (r) =>
+          !isReportClosed(r.status) &&
+          r.assignment?.assignedStaffId === session?.staffId
+      ),
+    [reports, session?.staffId]
+  );
 
   const staffName =
     session?.displayName ||
@@ -252,6 +271,92 @@ export function StaffOverview() {
             </section>
           )}
 
+          {/* Operational Summary Cards (Live DB Counts) */}
+          {opsSummary && (
+            <section aria-label="Operational summary" className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+              {[
+                { label: 'My Assigned Cases', value: opsSummary.myAssignedCases, filter: 'my_assigned' },
+                { label: 'Unassigned Critical', value: opsSummary.unassignedCriticalReports, filter: 'critical' },
+                { label: 'In Progress', value: opsSummary.inProgress, filter: 'in_progress' },
+                { label: 'Waiting for Info', value: opsSummary.waitingForInformation, filter: 'waiting_for_info' },
+                { label: 'Escalated Cases', value: opsSummary.escalatedCases, filter: 'escalated' },
+                { label: 'Resolved Today', value: opsSummary.resolvedToday, filter: 'resolved' },
+              ].map((card) => (
+                <button
+                  key={card.label}
+                  type="button"
+                  onClick={() => navigate(`/demo-staff/priority-queue?priority=${card.filter}`)}
+                  className="rounded-2xl border border-slate-200 bg-white p-3.5 text-left hover:border-blue-300 shadow-xs transition-colors"
+                >
+                  <p className="text-[11px] font-bold text-slate-600">{card.label}</p>
+                  <p className="text-2xl font-extrabold text-slate-900 mt-1">{card.value}</p>
+                </button>
+              ))}
+            </section>
+          )}
+
+          {/* My Assigned Cases */}
+          {myAssignedReports.length > 0 && (
+            <section className="space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-lg font-extrabold text-slate-900">
+                  My Assigned Cases ({myAssignedReports.length})
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => navigate('/demo-staff/priority-queue?priority=my_assigned')}
+                  className="text-xs font-bold text-blue-700 hover:underline"
+                >
+                  View all assigned
+                </button>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {myAssignedReports.slice(0, 4).map((rep) => (
+                  <article
+                    key={rep.id}
+                    className="rounded-2xl border border-blue-200 bg-white p-4 space-y-2 shadow-xs"
+                  >
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <div className="flex items-center gap-2">
+                        <PriorityBadge priority={rep.effectivePriority} />
+                        <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-bold text-slate-800">
+                          {formatBackendStatus(rep.status)}
+                        </span>
+                      </div>
+                      <span className="text-xs font-mono text-slate-500">
+                        {rep.referenceId || rep.id}
+                      </span>
+                    </div>
+                    <p className="text-sm font-bold text-slate-900">{rep.title}</p>
+                    <p className="text-xs text-slate-600">
+                      {formatBackendCategory(rep.category)} • {rep.locationLabel || 'Odisha'}
+                    </p>
+                    <p className="text-[11px] text-slate-500">
+                      {rep.assignment?.assignedAt
+                        ? `Assigned: ${new Date(rep.assignment.assignedAt).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}`
+                        : 'Assigned'}
+                      {rep.lastUpdatedAt
+                        ? ` • Updated: ${new Date(rep.lastUpdatedAt).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}`
+                        : ''}
+                    </p>
+                    <div className="flex items-center justify-between gap-2 pt-1 text-xs">
+                      <span className="font-semibold text-blue-900">
+                        Next: {rep.nextRequiredAction || 'Review case'}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => navigate(`/demo-staff/reports/${encodeURIComponent(rep.id)}`)}
+                        className="rounded-lg bg-blue-700 px-3 py-1.5 font-bold text-white hover:bg-blue-800"
+                      >
+                        Review Report
+                      </button>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            </section>
+          )}
+
           {/* Reports Needing Attention */}
           <section className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -301,6 +406,43 @@ export function StaffOverview() {
                 ))}
               </div>
             )}
+          </section>
+
+          {/* Isolated Hackathon Demo Mode Controls */}
+          <section className="rounded-2xl border border-purple-200 bg-purple-50/50 p-4 flex flex-wrap items-center justify-between gap-3">
+            <div className="space-y-0.5">
+              <p className="text-xs font-extrabold text-purple-950">
+                Hackathon Demo Mode (DEMO DATA — Not real citizen reports)
+              </p>
+              <p className="text-xs text-purple-900">
+                Load synthetic sample reports across priorities &amp; clusters, or reset only demo records without touching real citizen data.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={async () => {
+                  const res = await seedStaffDemoData();
+                  if (res.ok) void loadData();
+                }}
+                className="rounded-xl bg-purple-700 px-3.5 py-2 text-xs font-bold text-white hover:bg-purple-800"
+              >
+                Load Demo Sample Reports
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  if (!window.confirm('Reset only synthetic DEMO DATA reports? Real citizen reports will NOT be touched.')) {
+                    return;
+                  }
+                  const res = await resetStaffDemoData();
+                  if (res.ok) void loadData();
+                }}
+                className="rounded-xl border border-purple-300 bg-white px-3.5 py-2 text-xs font-bold text-purple-900 hover:bg-purple-100"
+              >
+                Reset Demo Data Only
+              </button>
+            </div>
           </section>
         </>
       )}

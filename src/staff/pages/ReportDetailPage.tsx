@@ -9,6 +9,7 @@ import {
   Layers,
   MapPin,
   ShieldAlert,
+  UserCheck,
 } from 'lucide-react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useStaffAuth } from '../auth/StaffAuthContext';
@@ -19,14 +20,18 @@ import { StaffEvidenceImage } from '../components/StaffEvidenceImage';
 import { StaffLayout } from '../layouts/StaffLayout';
 import {
   analyzeStaffReportPriority,
+  assignStaffReport,
   confirmStaffReportPriority,
+  fetchEligibleStaff,
   fetchLiveStaffReportById,
   formatBackendCategory,
   formatBackendStatus,
+  formatOwnershipStatus,
   getLiveStaffEvidenceImageUrl,
-  handoverStaffReport,
   submitLiveWorkflowUpdate,
+  submitStaffCaseAction,
   type BackendStaffReportDetail,
+  type EligibleStaffMember,
 } from '../services/staffBackendService';
 
 const WORKFLOW_STEPS = [
@@ -39,7 +44,7 @@ const WORKFLOW_STEPS = [
 
 function getStepIndex(status: string): number {
   const s = String(status || '').toLowerCase();
-  if (s === 'resolved') return 4;
+  if (s === 'resolved' || s === 'closed') return 4;
   if (s === 'in_progress' || s === 'action_taken') return 3;
   if (s === 'verified') return 2;
   if (s === 'under_review' || s === 'field_verification_required' || s === 'info_required') return 1;
@@ -53,6 +58,7 @@ export function ReportDetailPage() {
   const isGuestOfficer = session?.role === 'Operations Officer';
 
   const [report, setReport] = useState<BackendStaffReportDetail | null>(null);
+  const [eligibleStaff, setEligibleStaff] = useState<EligibleStaffMember[]>([]);
   const [loading, setLoading] = useState(true);
   const [errorState, setErrorState] = useState<{ status: number; error: string } | null>(null);
 
@@ -61,9 +67,27 @@ export function ReportDetailPage() {
   const [actionMsg, setActionMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   const [showPriorityModal, setShowPriorityModal] = useState(false);
-  const [showHandoverModal, setShowHandoverModal] = useState(false);
-  const [handoverReason, setHandoverReason] = useState('');
-  const [handoverEscalate, setHandoverEscalate] = useState(false);
+  const [showAssignModal, setShowAssignModal] = useState(false);
+  const [assignTargetId, setAssignTargetId] = useState('');
+  const [assignReason, setAssignReason] = useState('');
+
+  const [showInfoModal, setShowInfoModal] = useState(false);
+  const [infoRequestText, setInfoRequestText] = useState('');
+
+  const [showEscalateModal, setShowEscalateModal] = useState(false);
+  const [escalateReason, setEscalateReason] = useState('');
+  const [escalateNote, setEscalateNote] = useState('');
+
+  const [showResolveModal, setShowResolveModal] = useState(false);
+  const [resolveOutcome, setResolveOutcome] = useState<'resolve' | 'refer'>('resolve');
+  const [resolutionDesc, setResolutionDesc] = useState('');
+  const [actionTaken, setActionTaken] = useState('');
+  const [referredAuthority, setReferredAuthority] = useState('');
+
+  const [showTransferModal, setShowTransferModal] = useState(false);
+  const [transferTargetId, setTransferTargetId] = useState('');
+  const [transferReason, setTransferReason] = useState('');
+
   const [showRejectModal, setShowRejectModal] = useState(false);
   const [rejectReason, setRejectReason] = useState('');
 
@@ -71,103 +95,182 @@ export function ReportDetailPage() {
     if (!id) return;
     setLoading(true);
     setErrorState(null);
-    const res = await fetchLiveStaffReportById(id);
+    const [res, staffRes] = await Promise.all([
+      fetchLiveStaffReportById(id),
+      fetchEligibleStaff(),
+    ]);
     setLoading(false);
     if (!res.ok) {
       setErrorState({ status: res.status, error: res.error });
       return;
     }
     setReport(res.report);
-  }, [id]);
+    if (staffRes.ok) {
+      setEligibleStaff(staffRes.staff);
+      const defaultAssign =
+        staffRes.staff.find((s) => s.staffId === session?.staffId) || staffRes.staff[0];
+      if (defaultAssign) setAssignTargetId(defaultAssign.staffId);
+      const otherStaff = staffRes.staff.find((s) => s.staffId !== session?.staffId);
+      if (otherStaff) setTransferTargetId(otherStaff.staffId);
+    }
+  }, [id, session?.staffId]);
 
   useEffect(() => {
     void loadDetail();
   }, [loadDetail]);
 
-  const handleStatusAction = async (
-    nextStatus:
-      | 'under_review'
-      | 'verified'
-      | 'info_required'
-      | 'in_progress'
-      | 'resolved'
-      | 'rejected',
-    defaultNote: string,
-    customNote?: string
+  const runCaseAction = async (
+    payload: Parameters<typeof submitStaffCaseAction>[1],
+    successText: string
   ) => {
     if (!report || actionBusy) return;
-
-    if (nextStatus === 'verified') {
-      const hasPhoto = Array.isArray(report.evidence) && report.evidence.length > 0;
-      const aiMismatch = report.evidenceVerification?.aiAnalysis?.relevant === false;
-      if ((!hasPhoto || aiMismatch) && !note.trim()) {
-        setActionMsg({
-          type: 'err',
-          text: 'Evidence is missing or flagged by AI. Enter a verification note explaining how you confirmed this report before marking Verified.',
-        });
-        return;
-      }
-    }
-
-    const finalNote = (customNote ?? note).trim() || defaultNote;
     setActionBusy(true);
     setActionMsg(null);
-    const res = await submitLiveWorkflowUpdate(report.id, {
-      workflowType: 'status_update',
-      status: nextStatus,
-      note: finalNote,
-    });
+    const res = await submitStaffCaseAction(report.id, payload);
     setActionBusy(false);
     if (!res.ok) {
       setActionMsg({ type: 'err', text: res.error });
-      return;
+      return false;
     }
-    setReport(res.report);
+    setActionMsg({ type: 'ok', text: successText });
     setNote('');
-    setActionMsg({
-      type: 'ok',
-      text: `Report updated to ${formatBackendStatus(nextStatus)}.`,
-    });
+    await loadDetail();
+    return true;
   };
 
-  const handleHandoverSubmit = async (e: React.FormEvent) => {
+  const handleAssignSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!report || !handoverReason.trim()) return;
+    if (!report || !assignTargetId || actionBusy) return;
     setActionBusy(true);
     setActionMsg(null);
-    const targetRole = isGuestOfficer ? 'Administrator' : 'Operations Officer';
-    const res = await handoverStaffReport(report.id, {
-      targetRole,
-      reason: handoverReason.trim(),
-      escalateToBoth: handoverEscalate,
-    });
+    const res = await assignStaffReport(report.id, assignTargetId, assignReason.trim());
     setActionBusy(false);
     if (!res.ok) {
       setActionMsg({ type: 'err', text: res.error });
       return;
     }
-    setShowHandoverModal(false);
-    setHandoverReason('');
-    setActionMsg({
-      type: 'ok',
-      text: handoverEscalate
-        ? 'Case escalated to both desks and logged in audit history.'
-        : 'Case handed over to the other officer desk.',
-    });
-    void loadDetail();
+    setShowAssignModal(false);
+    setAssignReason('');
+    setActionMsg({ type: 'ok', text: `Case assigned to ${assignTargetId}.` });
+    await loadDetail();
+  };
+
+  const handleRequestInfoSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!infoRequestText.trim()) return;
+    const ok = await runCaseAction(
+      { action: 'request_info', note: infoRequestText.trim() },
+      'Additional information request recorded.'
+    );
+    if (ok) {
+      setShowInfoModal(false);
+      setInfoRequestText('');
+    }
+  };
+
+  const handleEscalateSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!escalateReason.trim()) return;
+    const ok = await runCaseAction(
+      {
+        action: 'escalate',
+        reason: escalateReason.trim(),
+        note: escalateNote.trim(),
+      },
+      'Case escalated and logged in audit history.'
+    );
+    if (ok) {
+      setShowEscalateModal(false);
+      setEscalateReason('');
+      setEscalateNote('');
+    }
+  };
+
+  const handleResolveSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (resolveOutcome === 'resolve') {
+      const ok = await runCaseAction(
+        {
+          action: 'resolve',
+          resolutionDescription: resolutionDesc.trim(),
+          actionTaken: actionTaken.trim(),
+        },
+        'Case marked Resolved.'
+      );
+      if (ok) {
+        setShowResolveModal(false);
+        setResolutionDesc('');
+        setActionTaken('');
+      }
+    } else {
+      const ok = await runCaseAction(
+        {
+          action: 'refer',
+          referredAuthority: referredAuthority.trim(),
+          resolutionDescription: resolutionDesc.trim(),
+        },
+        'Case marked Referred to Another Authority.'
+      );
+      if (ok) {
+        setShowResolveModal(false);
+        setResolutionDesc('');
+        setReferredAuthority('');
+      }
+    }
+  };
+
+  const handleTransferSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!transferTargetId || !transferReason.trim()) return;
+    const ok = await runCaseAction(
+      {
+        action: 'transfer',
+        targetStaffId: transferTargetId,
+        reason: transferReason.trim(),
+      },
+      `Case transferred to ${transferTargetId}.`
+    );
+    if (ok) {
+      setShowTransferModal(false);
+      setTransferReason('');
+    }
   };
 
   const handleRejectSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!rejectReason.trim()) return;
+    if (!report || !rejectReason.trim() || actionBusy) return;
+    setActionBusy(true);
+    setActionMsg(null);
+    const res = await submitLiveWorkflowUpdate(report.id, {
+      workflowType: 'status_update',
+      status: 'rejected',
+      note: rejectReason.trim(),
+    });
+    setActionBusy(false);
+    if (!res.ok) {
+      setActionMsg({ type: 'err', text: res.error });
+      return;
+    }
     setShowRejectModal(false);
-    await handleStatusAction('rejected', rejectReason.trim(), rejectReason.trim());
     setRejectReason('');
+    setActionMsg({ type: 'ok', text: 'Report marked Rejected.' });
+    await loadDetail();
   };
 
   const activeStep = report ? getStepIndex(report.status) : 0;
   const isSpecialStatus =
-    report?.status === 'info_required' || report?.status === 'rejected';
+    report?.status === 'info_required' ||
+    report?.status === 'rejected' ||
+    report?.status === 'referred_to_authority';
+
+  const visibleEligibleForAssign = eligibleStaff.filter((s) => {
+    if (!report) return true;
+    const isUrgentEscalated = Boolean(report.escalatedToBoth || report.escalation);
+    if (isGuestOfficer && !isUrgentEscalated) {
+      return s.role === 'Operations Officer';
+    }
+    return true;
+  });
 
   return (
     <StaffLayout pageTitle="Review Report" breadcrumb="Report Details">
@@ -199,7 +302,7 @@ export function ReportDetailPage() {
 
       {!loading && !errorState && report && (
         <div className="space-y-5">
-          {/* Header & Workflow Progress */}
+          {/* Header, Ownership & Workflow Progress */}
           <section className="rounded-2xl border border-slate-200 bg-white p-5 space-y-4">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="space-y-1.5">
@@ -210,6 +313,9 @@ export function ReportDetailPage() {
                   </span>
                   <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-bold text-slate-800">
                     {formatBackendStatus(report.status)}
+                  </span>
+                  <span className="rounded-full bg-indigo-50 border border-indigo-200 px-2.5 py-0.5 text-xs font-bold text-indigo-900">
+                    Ownership: {formatOwnershipStatus(report.ownershipStatus)}
                   </span>
                 </div>
                 <h1 className="text-xl sm:text-2xl font-extrabold text-slate-900">
@@ -224,10 +330,25 @@ export function ReportDetailPage() {
                     <Clock className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
                     {new Date(report.submittedAt).toLocaleString('en-IN')}
                   </span>
+                  {report.assignment && (
+                    <span className="inline-flex items-center gap-1 font-semibold text-blue-900">
+                      <UserCheck className="h-3.5 w-3.5 text-blue-600" aria-hidden="true" />
+                      Assigned to {report.assignment.assignedStaffName} (
+                      {report.assignment.assignedStaffId})
+                    </span>
+                  )}
                 </div>
               </div>
 
               <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowAssignModal(true)}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-blue-700 px-3.5 py-2 text-xs font-bold text-white hover:bg-blue-800"
+                >
+                  <UserCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                  Assign Case
+                </button>
                 <button
                   type="button"
                   disabled={actionBusy}
@@ -241,7 +362,7 @@ export function ReportDetailPage() {
                       setActionMsg({ type: 'err', text: res.error });
                       return;
                     }
-                    setActionMsg({ type: 'ok', text: 'Priority confirmed and recorded in audit history.' });
+                    setActionMsg({ type: 'ok', text: 'Priority confirmed in audit history.' });
                     void loadDetail();
                   }}
                   className="rounded-xl border border-emerald-300 bg-emerald-50 px-3.5 py-2 text-xs font-bold text-emerald-900 hover:bg-emerald-100 disabled:opacity-60"
@@ -269,24 +390,15 @@ export function ReportDetailPage() {
                       return;
                     }
                     setReport(res.report);
-                    setActionMsg({ type: 'ok', text: 'Priority re-analyzed using current report details.' });
+                    setActionMsg({ type: 'ok', text: 'Priority re-analyzed.' });
                   }}
                   className="rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
                 >
                   Re-analyze
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setShowHandoverModal(true)}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-blue-300 bg-blue-50 px-3.5 py-2 text-xs font-bold text-blue-900 hover:bg-blue-100"
-                >
-                  <ArrowLeftRight className="h-3.5 w-3.5" aria-hidden="true" />
-                  Transfer / Handover
-                </button>
               </div>
             </div>
 
-            {/* Simple Progress Indicator */}
             <div className="pt-2">
               <div className="grid grid-cols-5 gap-2">
                 {WORKFLOW_STEPS.map((step, idx) => {
@@ -294,9 +406,7 @@ export function ReportDetailPage() {
                   return (
                     <div key={step.key} className="space-y-1.5">
                       <div
-                        className={`h-2 rounded-full ${
-                          reached ? 'bg-blue-600' : 'bg-slate-200'
-                        }`}
+                        className={`h-2 rounded-full ${reached ? 'bg-blue-600' : 'bg-slate-200'}`}
                       />
                       <p
                         className={`text-[11px] font-semibold text-center ${
@@ -317,8 +427,8 @@ export function ReportDetailPage() {
             </div>
           </section>
 
-          {/* AI Priority Explanation + Citizen Description */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+            {/* Left Column: AI Explanation, Details, Evidence */}
             <div className="lg:col-span-7 space-y-5">
               <section className="rounded-2xl border border-slate-200 bg-white p-5 space-y-3">
                 <h2 className="text-base font-extrabold text-slate-900">
@@ -343,20 +453,7 @@ export function ReportDetailPage() {
                         </span>
                       )}
                     </div>
-                    <p>{report.aiPriority?.reason || report.aiPriority?.explanation || 'Evaluated from submitted details.'}</p>
-                    {report.aiPriority?.urgencyIndicators &&
-                      report.aiPriority.urgencyIndicators.length > 0 && (
-                        <div className="flex flex-wrap gap-1.5 pt-0.5">
-                          {report.aiPriority.urgencyIndicators.map((ind) => (
-                            <span
-                              key={ind}
-                              className="rounded-full bg-white border border-slate-200 px-2 py-0.5 text-[11px] font-medium text-slate-700"
-                            >
-                              {ind}
-                            </span>
-                          ))}
-                        </div>
-                      )}
+                    <p>{report.aiPriority?.reason || report.aiPriority?.explanation}</p>
                     {report.staffPriorityOverride && (
                       <p className="text-xs font-semibold text-blue-900 pt-1">
                         Staff Override ({report.staffPriorityOverride.priority.toUpperCase()} by{' '}
@@ -376,6 +473,34 @@ export function ReportDetailPage() {
                   </p>
                 </div>
 
+                {report.submissionChannel === 'guest' && !report.guestContactAvailable && (
+                  <div className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-950">
+                    <strong>Guest Follow-up Note:</strong> Submitted in Guest Mode without return contact details. Automated citizen notification is not available for this report.
+                  </div>
+                )}
+
+                {report.resolution && (
+                  <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3.5 text-xs text-emerald-950 space-y-1">
+                    <p className="font-bold">
+                      Resolved by {report.resolution.resolvedByName} (
+                      {new Date(report.resolution.resolvedAt).toLocaleString('en-IN')})
+                    </p>
+                    <p>
+                      <strong>Action Taken:</strong> {report.resolution.actionTaken}
+                    </p>
+                    <p>{report.resolution.resolutionDescription}</p>
+                  </div>
+                )}
+
+                {report.referral && (
+                  <div className="rounded-xl border border-indigo-200 bg-indigo-50 p-3.5 text-xs text-indigo-950 space-y-1">
+                    <p className="font-bold">
+                      Referred to {report.referral.authority} by {report.referral.referredByName}
+                    </p>
+                    <p>{report.referral.description}</p>
+                  </div>
+                )}
+
                 {report.missingPersonDetails && (
                   <div className="rounded-xl border border-rose-200 bg-rose-50/70 p-4 space-y-1.5 text-xs text-rose-950">
                     <p className="font-bold flex items-center gap-1.5">
@@ -385,16 +510,6 @@ export function ReportDetailPage() {
                     <p>
                       <strong>Name:</strong> {report.missingPersonDetails.fullName || report.fullName}
                     </p>
-                    {report.missingPersonDetails.approximateAge && (
-                      <p>
-                        <strong>Approx. Age:</strong> {report.missingPersonDetails.approximateAge}
-                      </p>
-                    )}
-                    {report.missingPersonDetails.clothingDescription && (
-                      <p>
-                        <strong>Clothing:</strong> {report.missingPersonDetails.clothingDescription}
-                      </p>
-                    )}
                     <p>
                       <strong>Reporter Contact:</strong>{' '}
                       {report.missingPersonDetails.reporterContact || 'Not provided'}
@@ -413,7 +528,11 @@ export function ReportDetailPage() {
                     </div>
                     <button
                       type="button"
-                      onClick={() => navigate('/demo-staff/clusters')}
+                      onClick={() =>
+                        navigate(
+                          `/demo-staff/clusters/${encodeURIComponent(report.relatedCluster!.clusterId)}`
+                        )
+                      }
                       className="shrink-0 rounded-lg bg-indigo-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-indigo-800"
                     >
                       Open Cluster
@@ -422,16 +541,14 @@ export function ReportDetailPage() {
                 )}
               </section>
 
-              {/* Photo Evidence & AI Photo Analysis (Advisory Only) */}
+              {/* Photo Evidence */}
               <section className="rounded-2xl border border-slate-200 bg-white p-5 space-y-3">
                 <h2 className="text-base font-extrabold text-slate-900 flex items-center gap-2">
                   <Camera className="h-4 w-4 text-blue-700" aria-hidden="true" />
                   Photo Evidence &amp; Advisory AI Check
                 </h2>
                 {!report.evidence || report.evidence.length === 0 ? (
-                  <p className="text-sm text-slate-600">
-                    No photo was uploaded with this report.
-                  </p>
+                  <p className="text-sm text-slate-600">No photo uploaded with this report.</p>
                 ) : (
                   <div className="space-y-3">
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -448,20 +565,11 @@ export function ReportDetailPage() {
                         </div>
                       ))}
                     </div>
-
                     {report.evidenceVerification?.aiAnalysis && (
                       <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs text-slate-800 space-y-1">
                         <p className="font-bold text-slate-900 flex items-center gap-1.5">
                           <CheckCircle2 className="h-4 w-4 text-blue-600" aria-hidden="true" />
                           Advisory AI Photo Check (Staff review required)
-                        </p>
-                        <p>
-                          <strong>Relevance:</strong>{' '}
-                          {report.evidenceVerification.aiAnalysis.relevant === true
-                            ? 'Matches reported category'
-                            : report.evidenceVerification.aiAnalysis.relevant === false
-                              ? 'May not match reported category'
-                              : 'Uncertain — human review needed'}
                         </p>
                         {report.evidenceVerification.aiAnalysis.visibleObjects && (
                           <p>
@@ -479,20 +587,20 @@ export function ReportDetailPage() {
               </section>
             </div>
 
-            {/* Staff Actions & Audit History */}
+            {/* Right Column: Case Action Panel + Response Timeline + Audit History */}
             <div className="lg:col-span-5 space-y-5">
               <section className="rounded-2xl border border-slate-200 bg-white p-5 space-y-4">
-                <h2 className="text-base font-extrabold text-slate-900">Staff Actions</h2>
+                <h2 className="text-base font-extrabold text-slate-900">Case Action Panel</h2>
                 <div>
                   <label htmlFor="staff-action-note" className="block text-xs font-bold text-slate-700 mb-1">
-                    Staff Note (recorded in case history)
+                    Optional Note
                   </label>
                   <textarea
                     id="staff-action-note"
-                    rows={3}
+                    rows={2}
                     value={note}
                     onChange={(e) => setNote(e.target.value)}
-                    placeholder="Add review notes, field instructions, or verification details..."
+                    placeholder="Add action note..."
                     className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
                   />
                 </div>
@@ -515,77 +623,110 @@ export function ReportDetailPage() {
                     type="button"
                     disabled={actionBusy}
                     onClick={() =>
-                      void handleStatusAction('under_review', 'Marked Under Review by staff.')
+                      void runCaseAction(
+                        { action: 'accept', note: note.trim() },
+                        'Case accepted and assigned to you.'
+                      )
                     }
                     className="rounded-xl border border-blue-300 bg-blue-50 px-3 py-2.5 text-xs font-bold text-blue-900 hover:bg-blue-100 disabled:opacity-60"
                   >
-                    Mark Under Review
+                    Accept Case
                   </button>
                   <button
                     type="button"
                     disabled={actionBusy}
                     onClick={() =>
-                      void handleStatusAction('verified', 'Report verified by staff.')
-                    }
-                    className="rounded-xl bg-emerald-700 px-3 py-2.5 text-xs font-bold text-white hover:bg-emerald-800 disabled:opacity-60"
-                  >
-                    Verify
-                  </button>
-                  <button
-                    type="button"
-                    disabled={actionBusy}
-                    onClick={() =>
-                      void handleStatusAction('in_progress', 'Response action is now in progress.')
+                      void runCaseAction(
+                        { action: 'start_working', note: note.trim() },
+                        'Case marked In Progress.'
+                      )
                     }
                     className="rounded-xl bg-blue-700 px-3 py-2.5 text-xs font-bold text-white hover:bg-blue-800 disabled:opacity-60"
                   >
-                    Mark In Progress
+                    Start Working
                   </button>
                   <button
                     type="button"
                     disabled={actionBusy}
-                    onClick={() =>
-                      void handleStatusAction('resolved', 'Issue resolved by staff.')
-                    }
-                    className="rounded-xl bg-slate-900 px-3 py-2.5 text-xs font-bold text-white hover:bg-slate-800 disabled:opacity-60"
-                  >
-                    Resolve
-                  </button>
-                  <button
-                    type="button"
-                    disabled={actionBusy}
-                    onClick={() =>
-                      void handleStatusAction(
-                        'info_required',
-                        'Additional details or clearer photo requested from citizen.'
-                      )
-                    }
+                    onClick={() => setShowInfoModal(true)}
                     className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2.5 text-xs font-bold text-amber-900 hover:bg-amber-100 disabled:opacity-60"
                   >
-                    Request Additional Info
+                    Request More Information
                   </button>
                   <button
                     type="button"
                     disabled={actionBusy}
-                    onClick={() => setShowRejectModal(true)}
+                    onClick={() => setShowEscalateModal(true)}
                     className="rounded-xl border border-red-300 bg-red-50 px-3 py-2.5 text-xs font-bold text-red-900 hover:bg-red-100 disabled:opacity-60"
                   >
-                    Reject
+                    Escalate
+                  </button>
+                  <button
+                    type="button"
+                    disabled={actionBusy}
+                    onClick={() => setShowResolveModal(true)}
+                    className="rounded-xl bg-emerald-700 px-3 py-2.5 text-xs font-bold text-white hover:bg-emerald-800 disabled:opacity-60"
+                  >
+                    Mark Resolved
+                  </button>
+                  <button
+                    type="button"
+                    disabled={actionBusy}
+                    onClick={() => setShowTransferModal(true)}
+                    className="inline-flex items-center justify-center gap-1 rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-xs font-bold text-slate-800 hover:bg-slate-50 disabled:opacity-60"
+                  >
+                    <ArrowLeftRight className="h-3.5 w-3.5" aria-hidden="true" />
+                    Transfer Case
                   </button>
                 </div>
+
+                <button
+                  type="button"
+                  disabled={actionBusy}
+                  onClick={() => setShowRejectModal(true)}
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold text-red-700 hover:bg-red-50 disabled:opacity-60"
+                >
+                  Reject Report (mandatory reason)
+                </button>
               </section>
 
+              {/* Response Tracking Timeline */}
               <section className="rounded-2xl border border-slate-200 bg-white p-5 space-y-3">
                 <h2 className="text-base font-extrabold text-slate-900">
-                  Status &amp; Audit History
+                  Response Tracking Timeline
                 </h2>
-                {(!report.timeline || report.timeline.length === 0) &&
-                (!report.evidenceVerification?.verificationHistory ||
-                  report.evidenceVerification.verificationHistory.length === 0) ? (
-                  <p className="text-xs text-slate-600">No updates recorded yet.</p>
+                {!report.timeline || report.timeline.length === 0 ? (
+                  <p className="text-xs text-slate-600">No timeline events recorded yet.</p>
                 ) : (
-                  <ul className="space-y-2.5">
-                    {(report.evidenceVerification?.verificationHistory || [])
+                  <ol className="space-y-3 border-l-2 border-blue-200 pl-4 ml-1.5">
+                    {report.timeline.map((item, idx) => (
+                      <li key={`${item.timestamp}-${idx}`} className="relative text-xs space-y-0.5">
+                        <span
+                          className="absolute -left-[21px] top-1 h-2.5 w-2.5 rounded-full bg-blue-600 ring-2 ring-white"
+                          aria-hidden="true"
+                        />
+                        <div className="flex items-center justify-between gap-2 font-bold text-slate-900">
+                          <span>{formatBackendStatus(item.status)}</span>
+                          <span className="font-normal text-slate-500">
+                            {new Date(item.timestamp).toLocaleString('en-IN')}
+                          </span>
+                        </div>
+                        <p className="text-slate-700">{item.explanation}</p>
+                      </li>
+                    ))}
+                  </ol>
+                )}
+              </section>
+
+              {/* Immutable Audit History */}
+              <section className="rounded-2xl border border-slate-200 bg-white p-5 space-y-3">
+                <h2 className="text-base font-extrabold text-slate-900">Audit History</h2>
+                {!report.evidenceVerification?.verificationHistory ||
+                report.evidenceVerification.verificationHistory.length === 0 ? (
+                  <p className="text-xs text-slate-600">No audit entries yet.</p>
+                ) : (
+                  <ul className="space-y-2">
+                    {report.evidenceVerification.verificationHistory
                       .slice()
                       .reverse()
                       .map((entry, idx) => (
@@ -595,12 +736,11 @@ export function ReportDetailPage() {
                         >
                           <div className="flex items-center justify-between gap-2 font-bold text-slate-900">
                             <span>{entry.action}</span>
-                            <span className="text-[11px] font-normal text-slate-500">
+                            <span className="font-normal text-slate-500">
                               {new Date(entry.timestamp).toLocaleString('en-IN')}
                             </span>
                           </div>
                           <p className="text-slate-700">{entry.actor}</p>
-                          {entry.result && <p className="text-slate-600">{entry.result}</p>}
                           {entry.note && <p className="text-slate-800">{entry.note}</p>}
                         </li>
                       ))}
@@ -620,97 +760,246 @@ export function ReportDetailPage() {
         />
       )}
 
-      {showHandoverModal && report && (
-        <div
-          className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4"
-          role="dialog"
-          aria-modal="true"
-        >
-          <form
-            onSubmit={handleHandoverSubmit}
-            className="w-full max-w-md rounded-2xl bg-white border border-slate-200 p-5 space-y-4 shadow-xl"
-          >
-            <h2 className="text-base font-bold text-slate-900">
-              Transfer / Handover Case
-            </h2>
-            <p className="text-xs text-slate-600">
-              Transfer this case to the{' '}
-              <strong>
-                {isGuestOfficer ? 'Citizen Personal Case Officer' : 'Guest Report Officer'}
-              </strong>{' '}
-              desk with an audit reason.
-            </p>
-            <label className="flex items-center gap-2 text-xs text-slate-700 bg-blue-50 border border-blue-200 rounded-xl p-3">
-              <input
-                type="checkbox"
-                checked={handoverEscalate}
-                onChange={(e) => setHandoverEscalate(e.target.checked)}
-              />
-              <span>Keep visible to both desks (urgent escalation)</span>
-            </label>
+      {/* Assign Case Modal */}
+      {showAssignModal && report && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4" role="dialog" aria-modal="true">
+          <form onSubmit={handleAssignSubmit} className="w-full max-w-md rounded-2xl bg-white border border-slate-200 p-5 space-y-4 shadow-xl">
+            <h2 className="text-base font-bold text-slate-900">Assign Case</h2>
+            <div>
+              <label htmlFor="assign-staff-select" className="block text-xs font-bold text-slate-700 mb-1">
+                Eligible Staff Member
+              </label>
+              <select
+                id="assign-staff-select"
+                value={assignTargetId}
+                onChange={(e) => setAssignTargetId(e.target.value)}
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white"
+              >
+                {visibleEligibleForAssign.map((s) => (
+                  <option key={s.staffId} value={s.staffId}>
+                    {s.name} ({s.staffId})
+                  </option>
+                ))}
+              </select>
+            </div>
             <textarea
-              rows={3}
-              required
-              value={handoverReason}
-              onChange={(e) => setHandoverReason(e.target.value)}
-              placeholder="Reason for handing over this case..."
+              rows={2}
+              value={assignReason}
+              onChange={(e) => setAssignReason(e.target.value)}
+              placeholder="Assignment reason (optional)..."
               className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
             />
             <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setShowHandoverModal(false)}
-                className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold"
-              >
+              <button type="button" onClick={() => setShowAssignModal(false)} className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold">
                 Cancel
               </button>
-              <button
-                type="submit"
-                disabled={actionBusy}
-                className="rounded-xl bg-blue-700 px-4 py-2 text-xs font-bold text-white"
-              >
-                Confirm Handover
+              <button type="submit" disabled={actionBusy} className="rounded-xl bg-blue-700 px-4 py-2 text-xs font-bold text-white">
+                Confirm Assign
               </button>
             </div>
           </form>
         </div>
       )}
 
-      {showRejectModal && (
-        <div
-          className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4"
-          role="dialog"
-          aria-modal="true"
-        >
-          <form
-            onSubmit={handleRejectSubmit}
-            className="w-full max-w-md rounded-2xl bg-white border border-slate-200 p-5 space-y-4 shadow-xl"
-          >
-            <h2 className="text-base font-bold text-slate-900">Reject Report</h2>
+      {/* Request More Information Modal */}
+      {showInfoModal && report && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4" role="dialog" aria-modal="true">
+          <form onSubmit={handleRequestInfoSubmit} className="w-full max-w-md rounded-2xl bg-white border border-slate-200 p-5 space-y-4 shadow-xl">
+            <h2 className="text-base font-bold text-slate-900">Request More Information</h2>
             <p className="text-xs text-slate-600">
-              A clear reason is mandatory before rejecting a citizen report.
+              {report.submissionChannel === 'personal'
+                ? 'This request will appear on the citizen’s report tracking page so they can respond.'
+                : 'Guest submission: request is logged for staff follow-up where contact details exist.'}
             </p>
+            <textarea
+              rows={3}
+              required
+              value={infoRequestText}
+              onChange={(e) => setInfoRequestText(e.target.value)}
+              placeholder="Specify what details or clearer photo are needed..."
+              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+            />
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setShowInfoModal(false)} className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold">
+                Cancel
+              </button>
+              <button type="submit" disabled={actionBusy} className="rounded-xl bg-amber-700 px-4 py-2 text-xs font-bold text-white">
+                Send Request
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Escalate Modal */}
+      {showEscalateModal && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4" role="dialog" aria-modal="true">
+          <form onSubmit={handleEscalateSubmit} className="w-full max-w-md rounded-2xl bg-white border border-slate-200 p-5 space-y-4 shadow-xl">
+            <h2 className="text-base font-bold text-slate-900">Escalate Case</h2>
+            <select
+              required
+              aria-label="Escalation reason"
+              value={escalateReason}
+              onChange={(e) => setEscalateReason(e.target.value)}
+              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white"
+            >
+              <option value="">Select escalation reason...</option>
+              <option value="Immediate life-safety risk">Immediate life-safety risk</option>
+              <option value="Requires supervisor / inter-department authority">
+                Requires supervisor / inter-department authority
+              </option>
+              <option value="Multiple repeated reports in same area">
+                Multiple repeated reports in same area
+              </option>
+            </select>
+            <textarea
+              rows={2}
+              value={escalateNote}
+              onChange={(e) => setEscalateNote(e.target.value)}
+              placeholder="Internal escalation note..."
+              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+            />
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setShowEscalateModal(false)} className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold">
+                Cancel
+              </button>
+              <button type="submit" disabled={actionBusy} className="rounded-xl bg-red-700 px-4 py-2 text-xs font-bold text-white">
+                Confirm Escalation
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Mark Resolved / Refer to Another Authority Modal */}
+      {showResolveModal && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4" role="dialog" aria-modal="true">
+          <form onSubmit={handleResolveSubmit} className="w-full max-w-md rounded-2xl bg-white border border-slate-200 p-5 space-y-4 shadow-xl">
+            <h2 className="text-base font-bold text-slate-900">Complete or Refer Case</h2>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setResolveOutcome('resolve')}
+                className={`rounded-xl border px-3 py-2 text-xs font-bold ${
+                  resolveOutcome === 'resolve'
+                    ? 'bg-emerald-700 text-white border-emerald-700'
+                    : 'bg-slate-50 text-slate-700 border-slate-200'
+                }`}
+              >
+                Mark Resolved
+              </button>
+              <button
+                type="button"
+                onClick={() => setResolveOutcome('refer')}
+                className={`rounded-xl border px-3 py-2 text-xs font-bold ${
+                  resolveOutcome === 'refer'
+                    ? 'bg-indigo-700 text-white border-indigo-700'
+                    : 'bg-slate-50 text-slate-700 border-slate-200'
+                }`}
+              >
+                Refer to Authority
+              </button>
+            </div>
+
+            {resolveOutcome === 'resolve' ? (
+              <input
+                type="text"
+                required
+                value={actionTaken}
+                onChange={(e) => setActionTaken(e.target.value)}
+                placeholder="Action taken (required)..."
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+              />
+            ) : (
+              <input
+                type="text"
+                required
+                value={referredAuthority}
+                onChange={(e) => setReferredAuthority(e.target.value)}
+                placeholder="Authority / Department referred to (required)..."
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+              />
+            )}
+
+            <textarea
+              rows={3}
+              required
+              value={resolutionDesc}
+              onChange={(e) => setResolutionDesc(e.target.value)}
+              placeholder={
+                resolveOutcome === 'resolve'
+                  ? 'Resolution description (required)...'
+                  : 'Explain why this was referred (required)...'
+              }
+              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+            />
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setShowResolveModal(false)} className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold">
+                Cancel
+              </button>
+              <button type="submit" disabled={actionBusy} className="rounded-xl bg-emerald-700 px-4 py-2 text-xs font-bold text-white">
+                {resolveOutcome === 'resolve' ? 'Save Resolution' : 'Save Referral'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Transfer Case Modal */}
+      {showTransferModal && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4" role="dialog" aria-modal="true">
+          <form onSubmit={handleTransferSubmit} className="w-full max-w-md rounded-2xl bg-white border border-slate-200 p-5 space-y-4 shadow-xl">
+            <h2 className="text-base font-bold text-slate-900">Transfer Case</h2>
+            <select
+              aria-label="Target staff member"
+              value={transferTargetId}
+              onChange={(e) => setTransferTargetId(e.target.value)}
+              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white"
+            >
+              {eligibleStaff.map((s) => (
+                <option key={s.staffId} value={s.staffId}>
+                  {s.name} ({s.staffId})
+                </option>
+              ))}
+            </select>
+            <textarea
+              rows={3}
+              required
+              value={transferReason}
+              onChange={(e) => setTransferReason(e.target.value)}
+              placeholder="Mandatory reason for transferring this case..."
+              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+            />
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setShowTransferModal(false)} className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold">
+                Cancel
+              </button>
+              <button type="submit" disabled={actionBusy} className="rounded-xl bg-blue-700 px-4 py-2 text-xs font-bold text-white">
+                Confirm Transfer
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Reject Modal */}
+      {showRejectModal && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4" role="dialog" aria-modal="true">
+          <form onSubmit={handleRejectSubmit} className="w-full max-w-md rounded-2xl bg-white border border-slate-200 p-5 space-y-4 shadow-xl">
+            <h2 className="text-base font-bold text-slate-900">Reject Report</h2>
             <textarea
               rows={3}
               required
               value={rejectReason}
               onChange={(e) => setRejectReason(e.target.value)}
-              placeholder="Enter mandatory rejection reason..."
+              placeholder="Mandatory rejection reason..."
               className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
             />
             <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setShowRejectModal(false)}
-                className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold"
-              >
+              <button type="button" onClick={() => setShowRejectModal(false)} className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold">
                 Cancel
               </button>
-              <button
-                type="submit"
-                disabled={actionBusy}
-                className="rounded-xl bg-red-700 px-4 py-2 text-xs font-bold text-white"
-              >
+              <button type="submit" disabled={actionBusy} className="rounded-xl bg-red-700 px-4 py-2 text-xs font-bold text-white">
                 Confirm Reject
               </button>
             </div>

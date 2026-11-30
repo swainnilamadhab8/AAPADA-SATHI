@@ -87,6 +87,11 @@ export function PriorityReportCard({
           <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-700">
             {formatBackendStatus(report.status)}
           </span>
+          {report.isDemoData && (
+            <span className="rounded-full bg-purple-50 border border-purple-200 px-2.5 py-0.5 text-[11px] font-bold text-purple-900">
+              DEMO DATA — Not real citizen reports
+            </span>
+          )}
           {report.escalatedToBoth && (
             <span className="inline-flex items-center gap-1 rounded-full bg-red-50 border border-red-200 px-2.5 py-0.5 text-xs font-semibold text-red-800">
               <ShieldAlert className="h-3 w-3" aria-hidden="true" />
