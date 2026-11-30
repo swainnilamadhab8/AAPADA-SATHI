@@ -12,13 +12,31 @@ const StaffLogin = lazy(() =>
 const StaffOverview = lazy(() =>
   import('./pages/StaffOverview').then((m) => ({ default: m.StaffOverview }))
 );
+const PriorityQueuePage = lazy(() =>
+  import('./pages/PriorityQueuePage').then((m) => ({ default: m.PriorityQueuePage }))
+);
 const ReportsMonitoring = lazy(() =>
   import('./pages/ReportsMonitoring').then((m) => ({ default: m.ReportsMonitoring }))
 );
-const ReportDetailPlaceholder = lazy(() =>
-  import('./pages/ReportDetailPlaceholder').then((m) => ({
-    default: m.ReportDetailPlaceholder,
+const ReportDetailPage = lazy(() =>
+  import('./pages/ReportDetailPage').then((m) => ({ default: m.ReportDetailPage }))
+);
+const ShelterComplaintsPage = lazy(() =>
+  import('./pages/ShelterComplaintsPage').then((m) => ({ default: m.ShelterComplaintsPage }))
+);
+const IncidentMapPage = lazy(() =>
+  import('./pages/IncidentMapPage').then((m) => ({ default: m.IncidentMapPage }))
+);
+const IncidentClustersPage = lazy(() =>
+  import('./pages/IncidentClustersPage').then((m) => ({ default: m.IncidentClustersPage }))
+);
+const IncidentClusterDetailPage = lazy(() =>
+  import('./pages/IncidentClusterDetailPage').then((m) => ({
+    default: m.IncidentClusterDetailPage,
   }))
+);
+const HistoryPage = lazy(() =>
+  import('./pages/HistoryPage').then((m) => ({ default: m.HistoryPage }))
 );
 const EvidenceQueue = lazy(() =>
   import('./pages/EvidenceQueue').then((m) => ({ default: m.EvidenceQueue }))
@@ -132,8 +150,19 @@ export function StaffApp() {
           <Route
             path="/demo-staff"
             element={
-              <RequireStaffRoute route="/demo-staff" moduleName="Overview">
+              <RequireStaffRoute route="/demo-staff" moduleName="Home">
                 <StaffOverview />
+              </RequireStaffRoute>
+            }
+          />
+          <Route
+            path="/demo-staff/priority-queue"
+            element={
+              <RequireStaffRoute
+                route="/demo-staff/priority-queue"
+                moduleName="Priority Queue"
+              >
+                <PriorityQueuePage />
               </RequireStaffRoute>
             }
           />
@@ -142,7 +171,7 @@ export function StaffApp() {
             element={
               <RequireStaffRoute
                 route="/demo-staff/reports"
-                moduleName="Reports Monitoring"
+                moduleName="Reports Queue"
               >
                 <ReportsMonitoring />
               </RequireStaffRoute>
@@ -155,7 +184,56 @@ export function StaffApp() {
                 route="/demo-staff/reports/:id"
                 moduleName="Report Details"
               >
-                <ReportDetailPlaceholder />
+                <ReportDetailPage />
+              </RequireStaffRoute>
+            }
+          />
+          <Route
+            path="/demo-staff/shelter-complaints"
+            element={
+              <RequireStaffRoute
+                route="/demo-staff/shelter-complaints"
+                moduleName="Shelter Complaints"
+              >
+                <ShelterComplaintsPage />
+              </RequireStaffRoute>
+            }
+          />
+          <Route
+            path="/demo-staff/map"
+            element={
+              <RequireStaffRoute route="/demo-staff/map" moduleName="Incident Map">
+                <IncidentMapPage />
+              </RequireStaffRoute>
+            }
+          />
+          <Route
+            path="/demo-staff/clusters"
+            element={
+              <RequireStaffRoute
+                route="/demo-staff/clusters"
+                moduleName="Incident Clusters"
+              >
+                <IncidentClustersPage />
+              </RequireStaffRoute>
+            }
+          />
+          <Route
+            path="/demo-staff/clusters/:id"
+            element={
+              <RequireStaffRoute
+                route="/demo-staff/clusters/:id"
+                moduleName="Incident Cluster Details"
+              >
+                <IncidentClusterDetailPage />
+              </RequireStaffRoute>
+            }
+          />
+          <Route
+            path="/demo-staff/history"
+            element={
+              <RequireStaffRoute route="/demo-staff/history" moduleName="History">
+                <HistoryPage />
               </RequireStaffRoute>
             }
           />

@@ -14,52 +14,60 @@ export interface StaffRoleMeta {
 
 export const DEMO_STAFF_ACCOUNTS: StaffRoleMeta[] = [
   {
-    staffId: 'ADMIN001',
-    displayName: 'District Supervisor',
-    displayRole: 'Supervisor',
-    role: 'Administrator',
-    unit: 'OSDMA State Command & Control',
-    initials: 'AP',
+    staffId: 'OPS001',
+    displayName: 'Guest Report Officer',
+    displayRole: 'Guest Report Officer',
+    role: 'Operations Officer',
+    unit: 'Guest Response & Field Triage Desk',
+    initials: 'GR',
     permissionsSummary: [
-      'Overview dashboard',
-      'Reports monitoring',
-      'Evidence review',
-      'Damage verification',
-      'Missing person reports',
-      'Field verification',
-      'Analytics',
+      'Guest Damage Reports & Emergency Reports',
+      'Guest Shelter Complaints',
+      'Guest Missing-Person Reports (contact masked)',
+      'AI Priority Queue & Incident Clusters',
+      'Controlled handover to Personal Case Officer',
     ],
     allowedRoutes: [
       '/demo-staff',
+      '/demo-staff/priority-queue',
       '/demo-staff/reports',
       '/demo-staff/evidence',
       '/demo-staff/damage',
       '/demo-staff/missing-persons',
+      '/demo-staff/shelter-complaints',
+      '/demo-staff/map',
+      '/demo-staff/clusters',
+      '/demo-staff/history',
       '/demo-staff/field-verification',
-      '/demo-staff/analytics',
     ],
   },
   {
-    staffId: 'OPS001',
-    displayName: 'Response Officer',
-    displayRole: 'Response Officer',
-    role: 'Operations Officer',
-    unit: 'State Emergency Operation Centre',
-    initials: 'SM',
+    staffId: 'ADMIN001',
+    displayName: 'Citizen Personal Case Officer',
+    displayRole: 'Citizen Personal Case Officer',
+    role: 'Administrator',
+    unit: 'Authenticated Citizen Cases & Relief Desk',
+    initials: 'PC',
     permissionsSummary: [
-      'Overview',
-      'Review every report type',
-      'Check evidence and AI notes',
-      'Record a follow-up or outcome',
-      'Missing-person contact details stay restricted',
+      'Personal Damage Reports & Relief Applications',
+      'Personal Shelter Complaints & Citizen Follow-ups',
+      'Personal Missing-Person Cases (authorized access)',
+      'AI Priority Queue, Map & Incident Clusters',
+      'Controlled handover with Guest Report Officer',
     ],
     allowedRoutes: [
       '/demo-staff',
+      '/demo-staff/priority-queue',
       '/demo-staff/reports',
       '/demo-staff/evidence',
       '/demo-staff/damage',
       '/demo-staff/missing-persons',
+      '/demo-staff/shelter-complaints',
+      '/demo-staff/map',
+      '/demo-staff/clusters',
+      '/demo-staff/history',
       '/demo-staff/field-verification',
+      '/demo-staff/analytics',
     ],
   },
 ];
@@ -67,8 +75,8 @@ export const DEMO_STAFF_ACCOUNTS: StaffRoleMeta[] = [
 export const DEMO_STAFF_LOGIN_ACCOUNTS = DEMO_STAFF_ACCOUNTS;
 
 export function getStaffRoleLabel(role?: StaffRole | null): string {
-  if (role === 'Administrator') return 'Supervisor';
-  if (role === 'Operations Officer') return 'Response Officer';
+  if (role === 'Administrator') return 'Citizen Personal Case Officer';
+  if (role === 'Operations Officer') return 'Guest Report Officer';
   return 'Staff';
 }
 
@@ -87,6 +95,9 @@ export function isRouteAllowedForRole(role: StaffRole, path: StaffRoutePath): bo
   }
   if (path === '/demo-staff/reports/:id') {
     return getAllowedRoutesForRole(role).includes('/demo-staff/reports');
+  }
+  if (path === '/demo-staff/clusters/:id') {
+    return getAllowedRoutesForRole(role).includes('/demo-staff/clusters');
   }
   if (path === '/demo-staff/evidence/:id') {
     return getAllowedRoutesForRole(role).includes('/demo-staff/evidence');

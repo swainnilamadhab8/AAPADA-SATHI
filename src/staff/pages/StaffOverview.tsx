@@ -1,253 +1,316 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ArrowRight, ClipboardList, MapPin, ShieldCheck, Sparkles } from 'lucide-react';
+import { ArrowRight, Layers, MapPin, RefreshCw, Sparkles } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useStaffAuth } from '../auth/StaffAuthContext';
-import {
-  BackendErrorCard,
-  BackendLoadingCard,
-  LiveBackendBanner,
-} from '../components/BackendStateView';
-import { StaffPageHeader } from '../components/StaffPageHeader';
-import { StatusBadge } from '../components/StatusBadge';
+import { BackendErrorCard, BackendLoadingCard } from '../components/BackendStateView';
+import { PRIORITY_META, PriorityBadge, PriorityReportCard } from '../components/PriorityBadge';
+import { PriorityOverrideModal } from '../components/PriorityOverrideModal';
 import { StaffLayout } from '../layouts/StaffLayout';
 import {
-  backendStatusTone,
   fetchLiveStaffReports,
-  fetchStaffAIStatus,
-  formatBackendCategory,
-  formatBackendStatus,
+  fetchStaffClusters,
+  fetchStaffReliefApplications,
+  isReportClosed,
   type BackendStaffReportSummary,
-  type StaffAIStatus,
+  type StaffIncidentCluster,
 } from '../services/staffBackendService';
-import { getStaffRoleLabel } from '../services/staffAuthService';
+import type { StaffPriorityLevel } from '../types/staff';
 
 export function StaffOverview() {
   const { session } = useStaffAuth();
   const navigate = useNavigate();
+  const isGuestOfficer = session?.role === 'Operations Officer';
+
   const [reports, setReports] = useState<BackendStaffReportSummary[]>([]);
-  const [aiStatus, setAIStatus] = useState<StaffAIStatus | null>(null);
+  const [clusters, setClusters] = useState<StaffIncidentCluster[]>([]);
+  const [reliefCount, setReliefCount] = useState<number>(0);
   const [loading, setLoading] = useState(true);
   const [errorState, setErrorState] = useState<{ status: number; error: string } | null>(null);
+  const [overrideTarget, setOverrideTarget] = useState<BackendStaffReportSummary | null>(null);
 
   const loadData = useCallback(async () => {
     setLoading(true);
     setErrorState(null);
-    const [reportResult, aiResult] = await Promise.all([
+    const [repRes, clRes, relRes] = await Promise.all([
       fetchLiveStaffReports(),
-      fetchStaffAIStatus(),
+      fetchStaffClusters(),
+      isGuestOfficer
+        ? Promise.resolve({ ok: true as const, applications: [] })
+        : fetchStaffReliefApplications(),
     ]);
     setLoading(false);
-    setAIStatus(aiResult);
-    if (!reportResult.ok) {
-      setErrorState({ status: reportResult.status, error: reportResult.error });
+    if (!repRes.ok) {
+      setErrorState({ status: repRes.status, error: repRes.error });
       return;
     }
-    setReports(reportResult.reports);
-  }, []);
+    setReports(repRes.reports);
+    if (clRes.ok) setClusters(clRes.clusters);
+    if (relRes.ok) setReliefCount(relRes.applications.length);
+  }, [isGuestOfficer]);
 
   useEffect(() => {
     void loadData();
   }, [loadData]);
 
-  const sortedReports = useMemo(
-    () =>
-      [...reports].sort((a, b) => {
-        const aPriority = a.category === 'emergency' || a.status === 'field_verification_required' ? 1 : 0;
-        const bPriority = b.category === 'emergency' || b.status === 'field_verification_required' ? 1 : 0;
-        return (
-          bPriority - aPriority ||
-          new Date(b.submittedAt).getTime() - new Date(a.submittedAt).getTime()
-        );
-      }),
+  const openReports = useMemo(
+    () => reports.filter((r) => !isReportClosed(r.status)),
     [reports]
   );
 
-  const openReports = sortedReports.filter((report) => report.status !== 'resolved');
-  const awaitingReview = reports.filter((report) =>
-    ['submitted', 'received', 'under_review', 'info_required'].includes(report.status)
-  ).length;
-  const needsFieldVisit = reports.filter(
-    (report) => report.status === 'field_verification_required'
-  ).length;
-  const closedReports = reports.filter((report) => report.status === 'resolved').length;
+  const priorityCounts = useMemo(() => {
+    const counts: Record<StaffPriorityLevel, number> = {
+      critical: 0,
+      high: 0,
+      medium: 0,
+      normal: 0,
+    };
+    for (const r of openReports) {
+      const lvl = r.effectivePriority || 'normal';
+      counts[lvl] = (counts[lvl] || 0) + 1;
+    }
+    return counts;
+  }, [openReports]);
 
-  const getReportDetailPath = (report: BackendStaffReportSummary): string => {
-    if (report.status === 'field_verification_required') {
-      return `/demo-staff/field-verification/${encodeURIComponent(report.id)}`;
+  const roleMetrics = useMemo(() => {
+    const todayStr = new Date().toISOString().slice(0, 10);
+    const pendingReviews = reports.filter((r) =>
+      ['submitted', 'received', 'forwarded', 'under_review'].includes(r.status)
+    ).length;
+    const reviewedToday = reports.filter(
+      (r) =>
+        r.lastUpdatedAt &&
+        r.lastUpdatedAt.slice(0, 10) === todayStr &&
+        !['submitted', 'received', 'forwarded'].includes(r.status)
+    ).length;
+    const followUps = reports.filter((r) =>
+      ['info_required', 'field_verification_required', 'under_review'].includes(r.status)
+    ).length;
+
+    if (isGuestOfficer) {
+      return [
+        { label: 'Critical Guest Reports', value: priorityCounts.critical },
+        { label: 'High Priority Guest Reports', value: priorityCounts.high },
+        { label: 'Pending Guest Reviews', value: pendingReviews },
+        { label: 'Reports Reviewed Today', value: reviewedToday },
+      ];
     }
-    if (report.category === 'missing_person') {
-      return `/demo-staff/missing-persons/${encodeURIComponent(report.id)}`;
-    }
-    if (report.category === 'damage') {
-      return `/demo-staff/damage/${encodeURIComponent(report.id)}`;
-    }
-    return `/demo-staff/evidence/${encodeURIComponent(report.id)}`;
-  };
+    return [
+      { label: 'Critical Personal Cases', value: priorityCounts.critical },
+      { label: 'High Priority Cases', value: priorityCounts.high },
+      { label: 'Pending Citizen Follow-ups', value: followUps },
+      { label: 'Relief Applications', value: reliefCount },
+    ];
+  }, [isGuestOfficer, priorityCounts, reliefCount, reports]);
+
+  const attentionReports = useMemo(() => openReports.slice(0, 6), [openReports]);
+
+  const staffName =
+    session?.displayName ||
+    (isGuestOfficer ? 'Guest Report Officer' : 'Citizen Personal Case Officer');
 
   return (
-    <StaffLayout pageTitle="Dashboard" breadcrumb="Dashboard">
-      <StaffPageHeader
-        title="Staff Response Desk"
-        subtitle="Review reports, record follow-up, and keep the citizen updated."
-        badgeLabel={getStaffRoleLabel(session?.role)}
-        actions={
+    <StaffLayout pageTitle="Home" breadcrumb="Home">
+      {/* Simple Story Banner for Hackathon Judges & Staff */}
+      <section className="rounded-2xl border border-blue-200 bg-gradient-to-r from-blue-50 via-white to-indigo-50 p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+        <div className="space-y-1">
+          <div className="inline-flex items-center gap-1.5 text-xs font-bold text-blue-800 uppercase tracking-wider">
+            <Sparkles className="h-3.5 w-3.5 text-blue-600" aria-hidden="true" />
+            {isGuestOfficer ? 'Guest Reports Overview' : 'Citizen Cases Overview'}
+          </div>
+          <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
+            Namaskar, {staffName}
+          </h1>
+          <p className="text-sm sm:text-base text-slate-700">
+            Here are the reports that need your attention.
+          </p>
+          <p className="text-xs text-slate-600 pt-1">
+            Citizens submit reports → AI prioritizes urgency &amp; groups duplicates → Staff reviews urgent cases first → Citizens track progress
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
           <button
             type="button"
-            onClick={() => navigate('/demo-staff/reports')}
-            className="inline-flex items-center gap-2 rounded-lg bg-blue-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-800"
+            onClick={() => void loadData()}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
           >
-            <ClipboardList className="h-4 w-4" aria-hidden="true" />
-            Open My Work Queue
+            <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+            Refresh
           </button>
-        }
-      />
+          <button
+            type="button"
+            onClick={() => navigate('/demo-staff/priority-queue')}
+            className="inline-flex items-center gap-2 rounded-xl bg-blue-700 px-4 py-2.5 text-sm font-bold text-white hover:bg-blue-800"
+          >
+            Open Priority Queue
+            <ArrowRight className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </div>
+      </section>
 
-      <LiveBackendBanner
-        onRefresh={() => void loadData()}
-        refreshing={loading}
-        subtitle={`Connected reports: ${reports.length}`}
-      />
+      {loading && <BackendLoadingCard message="Loading prioritized reports..." />}
 
-      {loading && reports.length === 0 ? (
-        <BackendLoadingCard />
-      ) : errorState ? (
+      {!loading && errorState && (
         <BackendErrorCard
-          error={errorState.error}
           status={errorState.status}
+          error={errorState.error}
           onRetry={() => void loadData()}
         />
-      ) : (
-        <div className="space-y-5">
-          <section className="staff-card p-5 sm:p-6 space-y-4" aria-labelledby="staff-job-title">
-            <div>
-              <h2 id="staff-job-title" className="text-base font-bold text-slate-900">
-                What staff do
-              </h2>
-              <p className="mt-1 text-sm text-slate-600">
-                Response Officers follow the same simple process; supervisors can also review restricted cases.
-              </p>
+      )}
+
+      {!loading && !errorState && (
+        <>
+          {/* Four Large Priority Cards */}
+          <section aria-label="Priority summary">
+            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+              {(['critical', 'high', 'medium', 'normal'] as StaffPriorityLevel[]).map((lvl) => {
+                const meta = PRIORITY_META[lvl];
+                return (
+                  <button
+                    key={lvl}
+                    type="button"
+                    onClick={() => navigate(`/demo-staff/priority-queue?priority=${lvl}`)}
+                    className={`rounded-2xl border-2 p-5 text-left transition-all shadow-xs ${meta.cardClass}`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-2 text-xs font-extrabold tracking-wider text-slate-900">
+                        <span className={`h-3 w-3 rounded-full ${meta.dot}`} aria-hidden="true" />
+                        {meta.label}
+                      </span>
+                      <ArrowRight className="h-4 w-4 text-slate-500" aria-hidden="true" />
+                    </div>
+                    <p className="text-4xl font-extrabold text-slate-900 mt-3">
+                      {priorityCounts[lvl]}
+                    </p>
+                    <p className="text-sm font-medium text-slate-700 mt-1">{meta.subtitle}</p>
+                  </button>
+                );
+              })}
             </div>
-            <ol className="grid gap-3 md:grid-cols-3">
-              {[
-                ['1', 'Open a report', 'Start with emergencies and reports that need a field visit.'],
-                ['2', 'Check the evidence', 'Review the photo, location details, and any AI note.'],
-                ['3', 'Record the next step', 'Add a short note and mark what should happen next.'],
-              ].map(([number, title, description]) => (
-                <li key={number} className="rounded-lg border border-slate-200 bg-slate-50 p-4">
-                  <span className="mb-2 inline-flex h-7 w-7 items-center justify-center rounded-full bg-blue-700 text-xs font-bold text-white">
-                    {number}
-                  </span>
-                  <h3 className="text-sm font-bold text-slate-900">{title}</h3>
-                  <p className="mt-1 text-xs leading-relaxed text-slate-600">{description}</p>
-                </li>
-              ))}
-            </ol>
-            <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs leading-relaxed text-amber-950">
-              AI only gives a clue about a photo when it is connected. A staff member makes every review and follow-up decision; AI never approves or rejects aid.
-            </p>
           </section>
 
-          <section className="staff-card p-5 sm:p-6 space-y-3" aria-labelledby="ai-status-title">
-            <div className="flex items-center gap-2">
-              <Sparkles className="h-5 w-5 text-blue-700" aria-hidden="true" />
-              <h2 id="ai-status-title" className="text-base font-bold text-slate-900">
-                How AI is used in this project
-              </h2>
-            </div>
-            {aiStatus?.aiVisionConfigured ? (
-              <p className="text-sm leading-relaxed text-slate-700">
-                <strong>Gemini AI is connected.</strong> It can help answer citizen safety questions and, for new damage photos, describe visible damage, suggest a category, and flag poor image clarity. Staff must verify the result.
-              </p>
-            ) : aiStatus ? (
-              <p className="text-sm leading-relaxed text-slate-700">
-                <strong>Gemini AI is currently off.</strong> This project copy has no Gemini API key configured, so it is not generating AI answers or analyzing damage photos. The citizen assistant uses prepared safety guidance. Photo GPS/date metadata and duplicate-image checks still run, but those are programmed checks, not AI.
-              </p>
-            ) : (
-              <p className="text-sm leading-relaxed text-slate-700">
-                AI connection status is unavailable. Open an individual report to see whether an AI result was recorded for its photo.
-              </p>
-            )}
-            <p className="text-xs leading-relaxed text-slate-500">
-              {aiStatus?.aiImageDetectorConfigured
-                ? 'An AI-image detector is also configured; its result is only a warning for staff review.'
-                : 'AI-generated-image detection is not configured. The project can still check whether a photo contains creator metadata, but that alone cannot prove a photo is real.'}
-            </p>
-          </section>
-
-          <section className="grid gap-3 sm:grid-cols-3" aria-label="Work counts">
-            {[
-              ['Awaiting review', awaitingReview, 'Start with these'],
-              ['Needs a field visit', needsFieldVisit, 'Check the location'],
-              ['Resolved', closedReports, 'Work completed'],
-            ].map(([label, value, description]) => (
-              <div key={String(label)} className="staff-card p-4">
-                <p className="text-xs font-semibold text-slate-500">{label}</p>
-                <p className="mt-1 text-2xl font-bold text-slate-900">{value}</p>
-                <p className="mt-1 text-xs text-slate-500">{description}</p>
+          {/* Role-Specific Summary Strip */}
+          <section aria-label="Role summary" className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            {roleMetrics.map((m) => (
+              <div
+                key={m.label}
+                className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs"
+              >
+                <p className="text-xs font-semibold text-slate-600">{m.label}</p>
+                <p className="text-2xl font-extrabold text-slate-900 mt-1">{m.value}</p>
               </div>
             ))}
           </section>
 
-          <section className="staff-card overflow-hidden" aria-labelledby="work-list-title">
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-4">
-              <div>
-                <h2 id="work-list-title" className="text-sm font-bold text-slate-900">
-                  Reports needing attention
-                </h2>
-                <p className="mt-1 text-xs text-slate-500">Urgent and open reports appear first.</p>
+          {/* Repeated Incidents Preview */}
+          {clusters.length > 0 && (
+            <section className="rounded-2xl border border-indigo-200 bg-indigo-50/60 p-4 sm:p-5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Layers className="h-5 w-5 text-indigo-700" aria-hidden="true" />
+                  <h2 className="text-base font-bold text-slate-900">
+                    Possible Related Incidents ({clusters.length})
+                  </h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => navigate('/demo-staff/clusters')}
+                  className="text-xs font-bold text-indigo-800 hover:underline inline-flex items-center gap-1"
+                >
+                  View all clusters
+                  <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => navigate('/demo-staff/reports')}
-                className="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-700 hover:text-blue-800"
-              >
-                See all reports <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-              </button>
-            </div>
-            {openReports.length === 0 ? (
-              <p className="p-6 text-sm text-slate-600">There are no open reports right now.</p>
-            ) : (
-              <ul className="divide-y divide-slate-100">
-                {openReports.slice(0, 6).map((report) => (
-                  <li key={report.id}>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {clusters.slice(0, 2).map((cl) => (
+                  <div
+                    key={cl.clusterId}
+                    className="rounded-xl border border-indigo-200 bg-white p-3.5 flex items-start justify-between gap-3"
+                  >
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <PriorityBadge priority={cl.highestPriority} />
+                        <span className="text-xs font-semibold text-slate-600 inline-flex items-center gap-1">
+                          <MapPin className="h-3 w-3 text-blue-600" aria-hidden="true" />
+                          {cl.locationLabel}
+                        </span>
+                      </div>
+                      <p className="text-sm font-bold text-slate-900">{cl.title}</p>
+                      <p className="text-xs text-slate-600 line-clamp-2">{cl.summary}</p>
+                    </div>
                     <button
                       type="button"
-                      onClick={() => navigate(getReportDetailPath(report))}
-                      className="flex w-full flex-wrap items-center justify-between gap-3 px-5 py-4 text-left hover:bg-slate-50"
+                      onClick={() =>
+                        navigate(`/demo-staff/clusters/${encodeURIComponent(cl.clusterId)}`)
+                      }
+                      className="shrink-0 rounded-lg bg-indigo-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-indigo-800"
                     >
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate text-sm font-semibold text-slate-900">
-                          {report.title}
-                        </span>
-                        <span className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-500">
-                          <span>{report.referenceId}</span>
-                          <span>•</span>
-                          <span>{formatBackendCategory(report.category)}</span>
-                          <span>•</span>
-                          <span className="inline-flex items-center gap-1">
-                            <MapPin className="h-3 w-3" aria-hidden="true" />
-                            {report.locationLabel || 'Location not provided'}
-                          </span>
-                        </span>
-                      </span>
-                      <StatusBadge
-                        label={formatBackendStatus(report.status)}
-                        tone={backendStatusTone(report.status)}
-                      />
+                      Open Incident
                     </button>
-                  </li>
+                  </div>
                 ))}
-              </ul>
+              </div>
+            </section>
+          )}
+
+          {/* Reports Needing Attention */}
+          <section className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-lg font-extrabold text-slate-900">
+                  Reports Needing Attention
+                </h2>
+                <p className="text-xs text-slate-600">
+                  Sorted by urgency: Critical → High → Medium → Normal (oldest pending first)
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => navigate('/demo-staff/map')}
+                  className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 inline-flex items-center gap-1.5"
+                >
+                  <MapPin className="h-3.5 w-3.5 text-blue-600" aria-hidden="true" />
+                  Incident Map
+                </button>
+                <button
+                  type="button"
+                  onClick={() => navigate('/demo-staff/priority-queue')}
+                  className="rounded-xl bg-blue-50 border border-blue-200 px-3 py-2 text-xs font-bold text-blue-800 hover:bg-blue-100"
+                >
+                  View all ({openReports.length})
+                </button>
+              </div>
+            </div>
+
+            {attentionReports.length === 0 ? (
+              <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center space-y-2">
+                <p className="text-base font-bold text-slate-900">All caught up</p>
+                <p className="text-sm text-slate-600">
+                  There are no pending reports in your assigned queue right now.
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {attentionReports.map((report) => (
+                  <PriorityReportCard
+                    key={report.id}
+                    report={report}
+                    onReview={(r) => navigate(`/demo-staff/reports/${encodeURIComponent(r.id)}`)}
+                    onChangePriority={(r) => setOverrideTarget(r)}
+                  />
+                ))}
+              </div>
             )}
           </section>
+        </>
+      )}
 
-          <div className="flex items-start gap-2 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs leading-relaxed text-slate-600">
-            <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-blue-700" aria-hidden="true" />
-            <p>
-              Response Officers can review all report types. Missing-person reporter contact details remain restricted to supervisors.
-            </p>
-          </div>
-        </div>
+      {overrideTarget && (
+        <PriorityOverrideModal
+          report={overrideTarget}
+          onClose={() => setOverrideTarget(null)}
+          onSaved={() => void loadData()}
+        />
       )}
     </StaffLayout>
   );

@@ -1,13 +1,18 @@
 import { useEffect } from 'react';
 import {
   Activity,
-  BarChart3,
+  AlertTriangle,
+  Building2,
   ChevronLeft,
   ChevronRight,
   ClipboardList,
-  LayoutDashboard,
+  History,
+  Home,
+  Layers,
   LogOut,
+  MapPin,
   ShieldCheck,
+  Users,
   X,
 } from 'lucide-react';
 import { NavLink, useNavigate } from 'react-router-dom';
@@ -18,14 +23,31 @@ import type { StaffRoutePath } from '../types/staff';
 interface NavItem {
   to: StaffRoutePath;
   label: string;
-  icon: typeof LayoutDashboard;
+  icon: typeof Home;
   end?: boolean;
+  roleOnly?: 'Operations Officer' | 'Administrator';
 }
 
 export const STAFF_NAV_ITEMS: NavItem[] = [
-  { to: '/demo-staff', label: 'Dashboard', icon: LayoutDashboard, end: true },
-  { to: '/demo-staff/reports', label: 'My Work Queue', icon: ClipboardList },
-  { to: '/demo-staff/analytics', label: 'Summary', icon: BarChart3 },
+  { to: '/demo-staff', label: 'Home', icon: Home, end: true },
+  { to: '/demo-staff/priority-queue', label: 'Priority Queue', icon: AlertTriangle },
+  {
+    to: '/demo-staff/reports',
+    label: 'Guest Reports',
+    icon: ClipboardList,
+    roleOnly: 'Operations Officer',
+  },
+  {
+    to: '/demo-staff/reports',
+    label: 'Personal Reports',
+    icon: ClipboardList,
+    roleOnly: 'Administrator',
+  },
+  { to: '/demo-staff/missing-persons', label: 'Missing Persons', icon: Users },
+  { to: '/demo-staff/shelter-complaints', label: 'Shelter Complaints', icon: Building2 },
+  { to: '/demo-staff/map', label: 'Incident Map', icon: MapPin },
+  { to: '/demo-staff/clusters', label: 'Incident Clusters', icon: Layers },
+  { to: '/demo-staff/history', label: 'History', icon: History },
 ];
 
 export interface StaffSidebarProps {
@@ -44,8 +66,9 @@ export function StaffSidebar({
   const navigate = useNavigate();
   const { session, canAccessRoute, logoutStaff } = useStaffAuth();
 
-  const visibleNavItems = STAFF_NAV_ITEMS.filter((item) =>
-    canAccessRoute(item.to)
+  const visibleNavItems = STAFF_NAV_ITEMS.filter(
+    (item) =>
+      canAccessRoute(item.to) && (!item.roleOnly || item.roleOnly === session?.role)
   );
 
   const handleLogout = () => {

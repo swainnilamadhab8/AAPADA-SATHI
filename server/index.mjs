@@ -17,6 +17,25 @@ import {
 } from './aiEngine.mjs';
 import { PROTOTYPE_ODISHA_LOCATIONS } from './locationsData.mjs';
 import { parseMultipart } from './multipart.mjs';
+import {
+  CLUSTER_STATUSES,
+  computeHotspotAnalysis,
+  hydrateClusterWithReports,
+  sortHydratedClusters,
+  syncAndPersistClusters,
+} from './staffClusterEngine.mjs';
+import {
+  PRIORITY_LEVELS,
+  applyAiPriorityToReport,
+  assessReportPriorityWithGemini,
+  computeIncidentClusters,
+  computeRulePriority,
+  ensureReportsHavePriority,
+  getEffectivePriority,
+  getReportSubmissionChannel,
+  isResolvedStatus,
+  sortReportsByPriority,
+} from './staffPriorityEngine.mjs';
 import { hashPassword, loadDb, saveDb, verifyPassword } from './store.mjs';
 
 const mockAadhaarOtpStore = new Map();
@@ -56,32 +75,110 @@ const SESSION_SECRET = process.env.SESSION_SECRET || 'odc-local-dev-secret-2026'
 
 const STAFF_ACCOUNTS = [
   {
-    id: 'staff-admin-01',
-    staffId: 'ADMIN001',
-    passwordHash: hashPassword(process.env.STAFF_ADMIN_PASSCODE || 'Admin@123'),
-    name: 'District Supervisor',
-    role: 'Administrator',
-    department: 'OSDMA State Command & Control',
-    badgeId: 'ADMIN001',
-  },
-  {
     id: 'staff-ops-01',
     staffId: 'OPS001',
     passwordHash: hashPassword(process.env.STAFF_OPS_PASSCODE || 'Ops@123'),
-    name: 'Response Officer',
+    name: 'Guest Report Officer',
     role: 'Operations Officer',
-    department: 'State Emergency Operation Centre',
+    department: 'Guest Response & Field Triage Desk',
     badgeId: 'OPS001',
+  },
+  {
+    id: 'staff-admin-01',
+    staffId: 'ADMIN001',
+    passwordHash: hashPassword(process.env.STAFF_ADMIN_PASSCODE || 'Admin@123'),
+    name: 'Citizen Personal Case Officer',
+    role: 'Administrator',
+    department: 'Authenticated Citizen Cases & Relief Desk',
+    badgeId: 'ADMIN001',
   },
 ];
 
 function isReportAllowedForStaffRole(report, role) {
   if (!report) return false;
-  if (role === 'Administrator') return true;
-  if (role === 'Operations Officer') {
+  const channel = getReportSubmissionChannel(report);
+  const assignedQueueRole = report.assignedQueueRole || null;
+  if (assignedQueueRole) {
+    if (assignedQueueRole === role) return true;
+    return Boolean(report.escalatedToBoth);
+  }
+  if (report.escalatedToBoth) return true;
+  const { effectivePriority } = getEffectivePriority(report);
+  if (effectivePriority === 'critical' && report.escalatedToBoth === true) {
     return true;
   }
+  if (role === 'Operations Officer') {
+    return channel === 'guest';
+  }
+  if (role === 'Administrator') {
+    return channel === 'personal';
+  }
   return false;
+}
+
+function buildStaffReportSummary(r, clusterMap) {
+  const cluster = clusterMap.get(r.id) || null;
+  const priorityInfo = getEffectivePriority(r, cluster ? cluster.reportCount : 1);
+  const photoCount = Array.isArray(r.evidence) ? r.evidence.length : 0;
+  const aiRelevant = r.evidenceVerification?.aiAnalysis?.relevant;
+  const photoVerifiedStatus =
+    photoCount === 0
+      ? 'No Photo'
+      : aiRelevant === true
+        ? 'Verified'
+        : 'Needs Review';
+
+  return {
+    id: r.id,
+    referenceId: r.referenceId,
+    ownerId: r.ownerId || 'guest',
+    submissionChannel: getReportSubmissionChannel(r),
+    assignedQueueRole: r.assignedQueueRole || null,
+    handedOverFrom: r.handedOverFrom || null,
+    escalatedToBoth: Boolean(r.escalatedToBoth),
+    category: r.category,
+    damageCategory: r.damageCategory,
+    title: r.title,
+    description: r.description,
+    status: r.status,
+    severity: r.severity || null,
+    locationLabel: r.locationLabel || 'Odisha',
+    district: r.district || null,
+    locality: r.locality || null,
+    latitude: typeof r.latitude === 'number' ? r.latitude : null,
+    longitude: typeof r.longitude === 'number' ? r.longitude : null,
+    assignedDepartment: r.assignedDepartment,
+    departmentCode: r.departmentCode,
+    submittedAt: r.submittedAt,
+    lastUpdatedAt:
+      r.evidenceVerification?.staffDecision?.timestamp ||
+      r.evidenceVerification?.workflowUpdate?.timestamp ||
+      r.updatedAt ||
+      r.submittedAt,
+    photoCount,
+    photoVerifiedStatus,
+    assessmentResult: r.evidenceVerification?.assessment?.result || null,
+    gpsStatus: r.evidenceVerification?.locationComparison?.status || null,
+    possibleDuplicate: Boolean(r.evidenceVerification?.duplicateInfo?.isDuplicate || cluster),
+    aiSignalAvailable: Boolean(
+      r.evidenceVerification?.aiAnalysis?.available ||
+        (r.evidenceVerification?.aiAuthenticity &&
+          r.evidenceVerification.aiAuthenticity.status !== 'unavailable')
+    ),
+    aiPriority: priorityInfo.aiPriority,
+    effectivePriority: priorityInfo.effectivePriority,
+    staffPriorityOverride: priorityInfo.staffPriorityOverride,
+    clusterId: cluster ? cluster.clusterId : null,
+    clusterSize: cluster ? cluster.reportCount : 1,
+    clusterTitle: cluster ? cluster.title : null,
+    staffDecision: r.evidenceVerification?.staffDecision || null,
+    workflowUpdate: r.evidenceVerification?.workflowUpdate || null,
+    damageAssessment: r.evidenceVerification?.damageAssessment || null,
+    missingPersonMasked:
+      r.missingPersonDetails?.fullName || r.fullName
+        ? maskNameForStaff(r.missingPersonDetails?.fullName || r.fullName)
+        : null,
+  };
 }
 
 function maskNameForStaff(name) {
@@ -307,6 +404,11 @@ const server = http.createServer(async (req, res) => {
   const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
   const pathname = url.pathname;
   const db = loadDb();
+  const priorityBackfilled = ensureReportsHavePriority(db);
+  const { changed: clustersSynced } = syncAndPersistClusters(db);
+  if (priorityBackfilled || clustersSynced) {
+    saveDb(db);
+  }
   const sessionUser = getSessionUser(req, db);
   const staffSessionUser = getStaffSessionUser(req);
   const volunteerSessionUser = getVolunteerSessionUser(req, db);
@@ -1006,6 +1108,10 @@ const server = http.createServer(async (req, res) => {
           },
         ],
       };
+      applyAiPriorityToReport(newReport, await assessReportPriorityWithGemini(newReport, 1));
+      if (newReport.aiPriority?.level === 'critical') {
+        newReport.escalatedToBoth = true;
+      }
 
       db.reports.unshift(newReport);
 
@@ -1277,7 +1383,12 @@ const server = http.createServer(async (req, res) => {
           },
         ],
       };
+      applyAiPriorityToReport(report, await assessReportPriorityWithGemini(report, 1));
+      if (report.aiPriority?.level === 'critical') {
+        report.escalatedToBoth = true;
+      }
       db.reports.unshift(report);
+      syncAndPersistClusters(db);
       saveDb(db);
       return sendJson(req, res, 201, {
         referenceId,
@@ -1389,47 +1500,561 @@ const server = http.createServer(async (req, res) => {
     }
 
     // Staff Evidence Verification & Operations Endpoints (Authenticated staff access + role enforcement)
+    const getRoleHydratedClusters = (role) => {
+      const { changed } = syncAndPersistClusters(db);
+      if (changed) saveDb(db);
+      const allowedReports = (db.reports || []).filter((r) =>
+        isReportAllowedForStaffRole(r, role)
+      );
+      const allowedIds = new Set(allowedReports.map((r) => r.id));
+      const hydrated = (db.incidentClusters || [])
+        .filter((cl) => (cl.reportIds || []).some((rid) => allowedIds.has(rid)))
+        .map((cl) => hydrateClusterWithReports(cl, allowedReports))
+        .filter((cl) => cl.reportCount >= 2 || (cl.manualReportIds || []).length > 0 || cl.status !== 'potential_cluster');
+      return {
+        allowedReports,
+        clusters: sortHydratedClusters(hydrated),
+      };
+    };
+
+    if (req.method === 'GET' && pathname === '/api/staff/hotspots') {
+      if (!staffSessionUser) return sendJson(req, res, 401, { error: 'Unauthorized' });
+      const { allowedReports, clusters } = getRoleHydratedClusters(staffSessionUser.role);
+      const clusterMap = new Map();
+      for (const cl of clusters) {
+        for (const rid of cl.reportIds) clusterMap.set(rid, cl);
+      }
+      const reportSummaries = sortReportsByPriority(
+        allowedReports.map((r) => buildStaffReportSummary(r, clusterMap))
+      );
+      const analysis = computeHotspotAnalysis(reportSummaries, clusters);
+      return sendJson(req, res, 200, {
+        ...analysis,
+        clusters: clusters.map(({ memberReports, ...rest }) => rest),
+        mappableReports: reportSummaries.filter(
+          (r) =>
+            r.category !== 'missing_person' &&
+            typeof r.latitude === 'number' &&
+            typeof r.longitude === 'number'
+        ),
+      });
+    }
+
+    if (req.method === 'GET' && pathname === '/api/staff/clusters') {
+      if (!staffSessionUser) return sendJson(req, res, 401, { error: 'Unauthorized' });
+      const { allowedReports, clusters } = getRoleHydratedClusters(staffSessionUser.role);
+      const clusterMap = new Map();
+      for (const cl of clusters) {
+        for (const rid of cl.reportIds) clusterMap.set(rid, cl);
+      }
+      const enrichedClusters = clusters.map((cl) => ({
+        ...cl,
+        reports: sortReportsByPriority(
+          cl.reportIds
+            .map((rid) => allowedReports.find((r) => r.id === rid))
+            .filter(Boolean)
+            .map((r) => buildStaffReportSummary(r, clusterMap))
+        ),
+      }));
+      return sendJson(req, res, 200, enrichedClusters);
+    }
+
+    if (
+      req.method === 'POST' &&
+      pathname.startsWith('/api/staff/clusters/') &&
+      pathname.endsWith('/confirm')
+    ) {
+      if (!staffSessionUser) return sendJson(req, res, 401, { error: 'Unauthorized' });
+      const cid = decodeURIComponent(
+        pathname.replace('/api/staff/clusters/', '').replace('/confirm', '')
+      );
+      const cl = (db.incidentClusters || []).find((c) => c.id === cid);
+      if (!cl) return sendJson(req, res, 404, { error: 'Cluster not found' });
+      const allowedReports = (db.reports || []).filter((r) =>
+        isReportAllowedForStaffRole(r, staffSessionUser.role)
+      );
+      const allowedIds = new Set(allowedReports.map((r) => r.id));
+      if (!(cl.reportIds || []).some((rid) => allowedIds.has(rid))) {
+        return sendJson(req, res, 403, { error: 'Forbidden for current staff role' });
+      }
+      const body = await readJsonBody(req);
+      const note = String(body.note || '').trim();
+      const now = new Date().toISOString();
+      cl.status = 'confirmed_incident';
+      cl.updatedAt = now;
+      cl.history = [
+        ...(cl.history || []),
+        {
+          actor: `${staffSessionUser.name} (${staffSessionUser.role})`,
+          action: 'cluster_confirmed',
+          note: note || 'Staff confirmed related incident reports.',
+          timestamp: now,
+        },
+      ];
+      saveDb(db);
+      return sendJson(req, res, 200, hydrateClusterWithReports(cl, allowedReports));
+    }
+
+    if (
+      req.method === 'POST' &&
+      pathname.startsWith('/api/staff/clusters/') &&
+      pathname.endsWith('/remove-report')
+    ) {
+      if (!staffSessionUser) return sendJson(req, res, 401, { error: 'Unauthorized' });
+      const cid = decodeURIComponent(
+        pathname.replace('/api/staff/clusters/', '').replace('/remove-report', '')
+      );
+      const cl = (db.incidentClusters || []).find((c) => c.id === cid);
+      if (!cl) return sendJson(req, res, 404, { error: 'Cluster not found' });
+      const allowedReports = (db.reports || []).filter((r) =>
+        isReportAllowedForStaffRole(r, staffSessionUser.role)
+      );
+      const allowedIds = new Set(allowedReports.map((r) => r.id));
+      if (!(cl.reportIds || []).some((rid) => allowedIds.has(rid))) {
+        return sendJson(req, res, 403, { error: 'Forbidden for current staff role' });
+      }
+      const body = await readJsonBody(req);
+      const reportId = String(body.reportId || '').trim();
+      const reason = String(body.reason || '').trim() || 'Removed by staff as unrelated.';
+      if (!reportId || !(cl.reportIds || []).includes(reportId)) {
+        return sendJson(req, res, 400, { error: 'Report is not in this cluster.' });
+      }
+      const now = new Date().toISOString();
+      cl.reportIds = cl.reportIds.filter((id) => id !== reportId);
+      cl.manualReportIds = (cl.manualReportIds || []).filter((id) => id !== reportId);
+      cl.excludedReportIds = Array.from(new Set([...(cl.excludedReportIds || []), reportId]));
+      cl.updatedAt = now;
+      cl.history = [
+        ...(cl.history || []),
+        {
+          actor: `${staffSessionUser.name} (${staffSessionUser.role})`,
+          action: 'report_removed_from_cluster',
+          note: `Removed ${reportId}: ${reason}`,
+          timestamp: now,
+        },
+      ];
+      saveDb(db);
+      return sendJson(req, res, 200, hydrateClusterWithReports(cl, allowedReports));
+    }
+
+    if (
+      req.method === 'POST' &&
+      pathname.startsWith('/api/staff/clusters/') &&
+      pathname.endsWith('/add-report')
+    ) {
+      if (!staffSessionUser) return sendJson(req, res, 401, { error: 'Unauthorized' });
+      const cid = decodeURIComponent(
+        pathname.replace('/api/staff/clusters/', '').replace('/add-report', '')
+      );
+      const cl = (db.incidentClusters || []).find((c) => c.id === cid);
+      if (!cl) return sendJson(req, res, 404, { error: 'Cluster not found' });
+      const allowedReports = (db.reports || []).filter((r) =>
+        isReportAllowedForStaffRole(r, staffSessionUser.role)
+      );
+      const allowedIds = new Set(allowedReports.map((r) => r.id));
+      const body = await readJsonBody(req);
+      const reportId = String(body.reportId || '').trim();
+      const reason = String(body.reason || '').trim() || 'Manually linked by staff.';
+      if (!reportId || !allowedIds.has(reportId)) {
+        return sendJson(req, res, 403, { error: 'Report not found or forbidden for current role.' });
+      }
+      if ((cl.reportIds || []).includes(reportId)) {
+        return sendJson(req, res, 400, { error: 'Report is already in this cluster.' });
+      }
+      const now = new Date().toISOString();
+      cl.reportIds = [...(cl.reportIds || []), reportId];
+      cl.manualReportIds = Array.from(new Set([...(cl.manualReportIds || []), reportId]));
+      cl.excludedReportIds = (cl.excludedReportIds || []).filter((id) => id !== reportId);
+      cl.updatedAt = now;
+      cl.history = [
+        ...(cl.history || []),
+        {
+          actor: `${staffSessionUser.name} (${staffSessionUser.role})`,
+          action: 'report_added_to_cluster',
+          note: `Added ${reportId}: ${reason}`,
+          timestamp: now,
+        },
+      ];
+      saveDb(db);
+      return sendJson(req, res, 200, hydrateClusterWithReports(cl, allowedReports));
+    }
+
+    if (
+      req.method === 'POST' &&
+      pathname.startsWith('/api/staff/clusters/') &&
+      pathname.endsWith('/update')
+    ) {
+      if (!staffSessionUser) return sendJson(req, res, 401, { error: 'Unauthorized' });
+      const cid = decodeURIComponent(
+        pathname.replace('/api/staff/clusters/', '').replace('/update', '')
+      );
+      const cl = (db.incidentClusters || []).find((c) => c.id === cid);
+      if (!cl) return sendJson(req, res, 404, { error: 'Cluster not found' });
+      const allowedReports = (db.reports || []).filter((r) =>
+        isReportAllowedForStaffRole(r, staffSessionUser.role)
+      );
+      const allowedIds = new Set(allowedReports.map((r) => r.id));
+      if (!(cl.reportIds || []).some((rid) => allowedIds.has(rid))) {
+        return sendJson(req, res, 403, { error: 'Forbidden for current staff role' });
+      }
+      const body = await readJsonBody(req);
+      const now = new Date().toISOString();
+      const changes = [];
+      if (typeof body.title === 'string' && body.title.trim()) {
+        cl.manualTitle = body.title.trim().slice(0, 120);
+        cl.title = cl.manualTitle;
+        changes.push(`Renamed to "${cl.manualTitle}"`);
+      }
+      if (typeof body.category === 'string' && body.category.trim()) {
+        cl.category = body.category.trim().slice(0, 40);
+        changes.push(`Category set to ${cl.category}`);
+      }
+      if (typeof body.status === 'string' && body.status.trim()) {
+        const st = body.status.trim().toLowerCase();
+        if (!CLUSTER_STATUSES.includes(st)) {
+          return sendJson(req, res, 400, { error: 'Invalid cluster status.' });
+        }
+        cl.status = st;
+        changes.push(`Status set to ${st}`);
+      }
+      const note = typeof body.note === 'string' ? body.note.trim() : '';
+      if (note) {
+        cl.notes = [
+          ...(cl.notes || []),
+          {
+            actor: `${staffSessionUser.name} (${staffSessionUser.role})`,
+            note,
+            timestamp: now,
+          },
+        ];
+        changes.push(`Note added: ${note}`);
+      }
+      if (changes.length === 0) {
+        return sendJson(req, res, 400, { error: 'No valid cluster updates provided.' });
+      }
+      cl.updatedAt = now;
+      cl.history = [
+        ...(cl.history || []),
+        {
+          actor: `${staffSessionUser.name} (${staffSessionUser.role})`,
+          action: 'cluster_updated',
+          note: changes.join('; '),
+          timestamp: now,
+        },
+      ];
+      saveDb(db);
+      return sendJson(req, res, 200, hydrateClusterWithReports(cl, allowedReports));
+    }
+
+    if (req.method === 'GET' && pathname.startsWith('/api/staff/clusters/')) {
+      if (!staffSessionUser) return sendJson(req, res, 401, { error: 'Unauthorized' });
+      const cid = decodeURIComponent(pathname.replace('/api/staff/clusters/', ''));
+      const cl = (db.incidentClusters || []).find((c) => c.id === cid);
+      if (!cl) return sendJson(req, res, 404, { error: 'Cluster not found' });
+      const allowedReports = (db.reports || []).filter((r) =>
+        isReportAllowedForStaffRole(r, staffSessionUser.role)
+      );
+      const allowedIds = new Set(allowedReports.map((r) => r.id));
+      if ((cl.reportIds || []).length > 0 && !(cl.reportIds || []).some((rid) => allowedIds.has(rid))) {
+        return sendJson(req, res, 403, { error: 'Forbidden for current staff role' });
+      }
+      const hydrated = hydrateClusterWithReports(cl, allowedReports);
+      const clusterSet = new Set(hydrated.reportIds);
+      const availableToAdd = sortReportsByPriority(
+        allowedReports
+          .filter((r) => !clusterSet.has(r.id) && !isResolvedStatus(r.status))
+          .map((r) => buildStaffReportSummary(r, new Map()))
+      ).slice(0, 20);
+      return sendJson(req, res, 200, {
+        ...hydrated,
+        availableToAdd,
+      });
+    }
+
+    if (req.method === 'GET' && pathname === '/api/staff/relief-applications') {
+      if (!staffSessionUser) return sendJson(req, res, 401, { error: 'Unauthorized' });
+      if (staffSessionUser.role !== 'Administrator') {
+        return sendJson(req, res, 403, { error: 'Restricted to Citizen Personal Case Officer' });
+      }
+      return sendJson(req, res, 200, db.reliefApplications || []);
+    }
+
+    if (req.method === 'GET' && pathname === '/api/staff/priority-stats') {
+      if (!staffSessionUser) return sendJson(req, res, 401, { error: 'Unauthorized' });
+      const allowedReports = (db.reports || []).filter((r) =>
+        isReportAllowedForStaffRole(r, staffSessionUser.role)
+      );
+      const clusters = computeIncidentClusters(allowedReports);
+      const clusterMap = new Map();
+      for (const cl of clusters) {
+        for (const rid of cl.reportIds) clusterMap.set(rid, cl);
+      }
+      const counts = { critical: 0, high: 0, medium: 0, normal: 0 };
+      let totalOpen = 0;
+      let reviewedCount = 0;
+      let aiAssessedCount = 0;
+      let ruleAssessedCount = 0;
+      for (const r of allowedReports) {
+        const summary = buildStaffReportSummary(r, clusterMap);
+        const closed = ['resolved', 'rejected'].includes(String(r.status || '').toLowerCase());
+        if (!closed) {
+          totalOpen += 1;
+          counts[summary.effectivePriority] = (counts[summary.effectivePriority] || 0) + 1;
+        }
+        if (r.reviewedBy || !['submitted', 'received', 'forwarded'].includes(r.status)) {
+          reviewedCount += 1;
+        }
+        if (summary.aiPriority?.source === 'gemini') aiAssessedCount += 1;
+        else ruleAssessedCount += 1;
+      }
+      return sendJson(req, res, 200, {
+        role: staffSessionUser.role,
+        counts,
+        totalOpen,
+        totalInQueue: allowedReports.length,
+        reviewedCount,
+        aiAssessedCount,
+        ruleAssessedCount,
+      });
+    }
+
     if (req.method === 'GET' && pathname === '/api/staff/reports') {
       if (!staffSessionUser) return sendJson(req, res, 401, { error: 'Unauthorized' });
-      const items = (db.reports || [])
-        .filter((r) => isReportAllowedForStaffRole(r, staffSessionUser.role))
-        .map((r) => ({
-          id: r.id,
-          referenceId: r.referenceId,
-          category: r.category,
-          damageCategory: r.damageCategory,
-          title: r.title,
-          description: r.description,
-          status: r.status,
-          severity: r.severity || null,
-          locationLabel: r.locationLabel,
-          latitude: typeof r.latitude === 'number' ? r.latitude : null,
-          longitude: typeof r.longitude === 'number' ? r.longitude : null,
-          assignedDepartment: r.assignedDepartment,
-          departmentCode: r.departmentCode,
-          submittedAt: r.submittedAt,
-          lastUpdatedAt:
-            r.evidenceVerification?.staffDecision?.timestamp ||
-            r.evidenceVerification?.workflowUpdate?.timestamp ||
-            r.submittedAt,
-          photoCount: Array.isArray(r.evidence) ? r.evidence.length : 0,
-          assessmentResult: r.evidenceVerification?.assessment?.result || null,
-          gpsStatus: r.evidenceVerification?.locationComparison?.status || null,
-          possibleDuplicate: Boolean(r.evidenceVerification?.duplicateInfo?.isDuplicate),
-          aiSignalAvailable: Boolean(
-            r.evidenceVerification?.aiAnalysis?.available ||
-              (r.evidenceVerification?.aiAuthenticity &&
-                r.evidenceVerification.aiAuthenticity.status !== 'unavailable')
-          ),
-          staffDecision: r.evidenceVerification?.staffDecision || null,
-          workflowUpdate: r.evidenceVerification?.workflowUpdate || null,
-          damageAssessment: r.evidenceVerification?.damageAssessment || null,
-          missingPersonMasked:
-            r.missingPersonDetails?.fullName || r.fullName
-              ? maskNameForStaff(r.missingPersonDetails?.fullName || r.fullName)
-              : null,
-        }));
+      const allowedReports = (db.reports || []).filter((r) =>
+        isReportAllowedForStaffRole(r, staffSessionUser.role)
+      );
+      const clusters = computeIncidentClusters(allowedReports);
+      const clusterMap = new Map();
+      for (const cl of clusters) {
+        for (const rid of cl.reportIds) clusterMap.set(rid, cl);
+      }
+      const items = sortReportsByPriority(
+        allowedReports.map((r) => buildStaffReportSummary(r, clusterMap))
+      );
       return sendJson(req, res, 200, items);
+    }
+
+    if (
+      req.method === 'POST' &&
+      pathname.startsWith('/api/staff/reports/') &&
+      pathname.endsWith('/priority-override')
+    ) {
+      if (!staffSessionUser) return sendJson(req, res, 401, { error: 'Unauthorized' });
+      const id = decodeURIComponent(
+        pathname.replace('/api/staff/reports/', '').replace('/priority-override', '')
+      );
+      const report = (db.reports || []).find((r) => r.id === id || r.referenceId === id);
+      if (!report) return sendJson(req, res, 404, { error: 'Not found' });
+      if (!isReportAllowedForStaffRole(report, staffSessionUser.role)) {
+        return sendJson(req, res, 403, { error: 'Forbidden for current staff role' });
+      }
+      const body = await readJsonBody(req);
+      const nextPriority = String(body.priority || '').trim().toLowerCase();
+      const reason = String(body.reason || '').trim();
+      if (!PRIORITY_LEVELS.includes(nextPriority)) {
+        return sendJson(req, res, 400, { error: 'Invalid priority level.' });
+      }
+      if (!reason) {
+        return sendJson(req, res, 400, { error: 'A reason is required when changing AI priority.' });
+      }
+
+      const now = new Date().toISOString();
+      if (!report.aiPriority) {
+        report.aiPriority = computeRulePriority(report, 1);
+      }
+      const previousPriority =
+        report.staffPriorityOverride?.priority || report.aiPriority?.level || 'normal';
+      report.staffPriority = nextPriority;
+      report.staffPriorityOverrideReason = reason;
+      report.reviewedBy = staffSessionUser.name;
+      report.reviewedAt = now;
+      report.staffPriorityOverride = {
+        priority: nextPriority,
+        reason,
+        previousPriority,
+        aiRecommendedPriority: report.aiPriority.level,
+        actorId: staffSessionUser.id,
+        actorName: staffSessionUser.name,
+        actorRole: staffSessionUser.role,
+        timestamp: now,
+      };
+      if (nextPriority === 'critical' && body.escalateToBoth === true) {
+        report.escalatedToBoth = true;
+      }
+      if (!report.evidenceVerification) {
+        report.evidenceVerification = { verificationHistory: [], staffDecision: null };
+      }
+      report.evidenceVerification.verificationHistory = [
+        ...(report.evidenceVerification.verificationHistory || []),
+        {
+          actor: `${staffSessionUser.name} (${staffSessionUser.role})`,
+          action: `priority_override: ${previousPriority} -> ${nextPriority}`,
+          result: `AI recommended ${report.aiPriority.level}; Staff set ${nextPriority}`,
+          note: reason,
+          timestamp: now,
+        },
+      ];
+      report.updatedAt = now;
+      report.reviewedBy = staffSessionUser.name;
+      report.reviewedAt = now;
+      report.timeline = [
+        ...(report.timeline || []),
+        {
+          status: report.status,
+          timestamp: now,
+          explanation: `Priority changed from ${previousPriority.toUpperCase()} to ${nextPriority.toUpperCase()} by ${staffSessionUser.name}: ${reason}`,
+        },
+      ];
+      saveDb(db);
+      return sendJson(req, res, 200, sanitizeReportForStaffRole(report, staffSessionUser.role));
+    }
+
+    if (
+      req.method === 'POST' &&
+      pathname.startsWith('/api/staff/reports/') &&
+      pathname.endsWith('/analyze-priority')
+    ) {
+      if (!staffSessionUser) return sendJson(req, res, 401, { error: 'Unauthorized' });
+      const id = decodeURIComponent(
+        pathname.replace('/api/staff/reports/', '').replace('/analyze-priority', '')
+      );
+      const report = (db.reports || []).find((r) => r.id === id || r.referenceId === id);
+      if (!report) return sendJson(req, res, 404, { error: 'Not found' });
+      if (!isReportAllowedForStaffRole(report, staffSessionUser.role)) {
+        return sendJson(req, res, 403, { error: 'Forbidden for current staff role' });
+      }
+      const allowedReports = (db.reports || []).filter((r) =>
+        isReportAllowedForStaffRole(r, staffSessionUser.role)
+      );
+      const clusters = computeIncidentClusters(allowedReports);
+      const relatedCluster = clusters.find((cl) => cl.reportIds.includes(report.id)) || null;
+      const aiResult = await assessReportPriorityWithGemini(
+        report,
+        relatedCluster ? relatedCluster.reportCount : 1
+      );
+      applyAiPriorityToReport(report, aiResult);
+      if (aiResult.level === 'critical') {
+        report.escalatedToBoth = true;
+      }
+      saveDb(db);
+      const priorityInfo = getEffectivePriority(
+        report,
+        relatedCluster ? relatedCluster.reportCount : 1
+      );
+      return sendJson(req, res, 200, {
+        ...sanitizeReportForStaffRole(report, staffSessionUser.role),
+        submissionChannel: getReportSubmissionChannel(report),
+        aiPriority: priorityInfo.aiPriority,
+        effectivePriority: priorityInfo.effectivePriority,
+        staffPriorityOverride: priorityInfo.staffPriorityOverride,
+        relatedCluster,
+      });
+    }
+
+    if (
+      req.method === 'POST' &&
+      pathname.startsWith('/api/staff/reports/') &&
+      pathname.endsWith('/confirm-priority')
+    ) {
+      if (!staffSessionUser) return sendJson(req, res, 401, { error: 'Unauthorized' });
+      const id = decodeURIComponent(
+        pathname.replace('/api/staff/reports/', '').replace('/confirm-priority', '')
+      );
+      const report = (db.reports || []).find((r) => r.id === id || r.referenceId === id);
+      if (!report) return sendJson(req, res, 404, { error: 'Not found' });
+      if (!isReportAllowedForStaffRole(report, staffSessionUser.role)) {
+        return sendJson(req, res, 403, { error: 'Forbidden for current staff role' });
+      }
+      const now = new Date().toISOString();
+      const { aiPriority, effectivePriority } = getEffectivePriority(report, 1);
+      report.staffPriority = effectivePriority;
+      report.reviewedBy = staffSessionUser.name;
+      report.reviewedAt = now;
+      if (!report.evidenceVerification) {
+        report.evidenceVerification = { verificationHistory: [], staffDecision: null };
+      }
+      report.evidenceVerification.verificationHistory = [
+        ...(report.evidenceVerification.verificationHistory || []),
+        {
+          actor: `${staffSessionUser.name} (${staffSessionUser.role})`,
+          action: `priority_confirmed: ${effectivePriority}`,
+          result: `${aiPriority.sourceLabel} confirmed by staff`,
+          timestamp: now,
+        },
+      ];
+      report.updatedAt = now;
+      report.reviewedBy = staffSessionUser.name;
+      report.reviewedAt = now;
+      report.timeline = [
+        ...(report.timeline || []),
+        {
+          status: report.status,
+          timestamp: now,
+          explanation: `Priority ${effectivePriority.toUpperCase()} confirmed by ${staffSessionUser.name}.`,
+        },
+      ];
+      saveDb(db);
+      return sendJson(req, res, 200, sanitizeReportForStaffRole(report, staffSessionUser.role));
+    }
+
+    if (
+      req.method === 'POST' &&
+      pathname.startsWith('/api/staff/reports/') &&
+      pathname.endsWith('/handover')
+    ) {
+      if (!staffSessionUser) return sendJson(req, res, 401, { error: 'Unauthorized' });
+      const id = decodeURIComponent(
+        pathname.replace('/api/staff/reports/', '').replace('/handover', '')
+      );
+      const report = (db.reports || []).find((r) => r.id === id || r.referenceId === id);
+      if (!report) return sendJson(req, res, 404, { error: 'Not found' });
+      if (!isReportAllowedForStaffRole(report, staffSessionUser.role)) {
+        return sendJson(req, res, 403, { error: 'Forbidden for current staff role' });
+      }
+      const body = await readJsonBody(req);
+      const targetRole = String(body.targetRole || '').trim();
+      const reason = String(body.reason || '').trim();
+      const escalateToBoth = Boolean(body.escalateToBoth);
+      if (!['Operations Officer', 'Administrator'].includes(targetRole)) {
+        return sendJson(req, res, 400, { error: 'Invalid target staff role.' });
+      }
+      if (!reason) {
+        return sendJson(req, res, 400, { error: 'A handover reason is required.' });
+      }
+
+      const now = new Date().toISOString();
+      report.handedOverFrom = staffSessionUser.role;
+      report.assignedQueueRole = targetRole;
+      if (escalateToBoth) {
+        report.escalatedToBoth = true;
+      }
+      if (!report.evidenceVerification) {
+        report.evidenceVerification = { verificationHistory: [], staffDecision: null };
+      }
+      report.evidenceVerification.verificationHistory = [
+        ...(report.evidenceVerification.verificationHistory || []),
+        {
+          actor: `${staffSessionUser.name} (${staffSessionUser.role})`,
+          action: escalateToBoth
+            ? `escalated_and_handed_over -> ${targetRole}`
+            : `case_handover -> ${targetRole}`,
+          note: reason,
+          timestamp: now,
+        },
+      ];
+      report.updatedAt = now;
+      report.reviewedBy = staffSessionUser.name;
+      report.reviewedAt = now;
+      report.timeline = [
+        ...(report.timeline || []),
+        {
+          status: report.status,
+          timestamp: now,
+          explanation: `Case handed over to ${targetRole === 'Operations Officer' ? 'Guest Report Officer' : 'Citizen Personal Case Officer'} by ${staffSessionUser.name}: ${reason}`,
+        },
+      ];
+      saveDb(db);
+      return sendJson(req, res, 200, sanitizeReportForStaffRole(report, staffSessionUser.role));
     }
 
     if (
@@ -1462,8 +2087,10 @@ const server = http.createServer(async (req, res) => {
         'info_required',
         'field_verification_required',
         'verified',
+        'in_progress',
         'action_taken',
         'resolved',
+        'rejected',
       ];
       const requestedStatus = String(body.status || report.status || 'under_review').trim();
       if (!allowedStatuses.includes(requestedStatus)) {
@@ -1519,6 +2146,8 @@ const server = http.createServer(async (req, res) => {
       ];
 
       report.updatedAt = now;
+      report.reviewedBy = staffSessionUser.name;
+      report.reviewedAt = now;
       report.timeline = [
         ...(report.timeline || []),
         {
@@ -1540,7 +2169,24 @@ const server = http.createServer(async (req, res) => {
       if (!isReportAllowedForStaffRole(report, staffSessionUser.role)) {
         return sendJson(req, res, 403, { error: 'Forbidden for current staff role' });
       }
-      return sendJson(req, res, 200, sanitizeReportForStaffRole(report, staffSessionUser.role));
+      const allowedReports = (db.reports || []).filter((r) =>
+        isReportAllowedForStaffRole(r, staffSessionUser.role)
+      );
+      const clusters = computeIncidentClusters(allowedReports);
+      const relatedCluster = clusters.find((cl) => cl.reportIds.includes(report.id)) || null;
+      const priorityInfo = getEffectivePriority(
+        report,
+        relatedCluster ? relatedCluster.reportCount : 1
+      );
+      const sanitized = sanitizeReportForStaffRole(report, staffSessionUser.role);
+      return sendJson(req, res, 200, {
+        ...sanitized,
+        submissionChannel: getReportSubmissionChannel(report),
+        aiPriority: priorityInfo.aiPriority,
+        effectivePriority: priorityInfo.effectivePriority,
+        staffPriorityOverride: priorityInfo.staffPriorityOverride,
+        relatedCluster,
+      });
     }
 
     if (req.method === 'GET' && pathname.startsWith('/api/staff/evidence-image/')) {
@@ -1628,6 +2274,8 @@ const server = http.createServer(async (req, res) => {
         }
       }
       report.updatedAt = now;
+      report.reviewedBy = staffSessionUser.name;
+      report.reviewedAt = now;
       report.timeline = [
         ...(report.timeline || []),
         {
@@ -1750,7 +2398,12 @@ const server = http.createServer(async (req, res) => {
           },
         ],
       };
+      applyAiPriorityToReport(report, await assessReportPriorityWithGemini(report, 1));
+      if (report.aiPriority?.level === 'critical') {
+        report.escalatedToBoth = true;
+      }
       db.reports.unshift(report);
+      syncAndPersistClusters(db);
       saveDb(db);
       return sendJson(req, res, 201, { referenceId, submittedAt: now, status: 'received' });
     }
@@ -1864,7 +2517,12 @@ const server = http.createServer(async (req, res) => {
           },
         ],
       };
+      applyAiPriorityToReport(report, await assessReportPriorityWithGemini(report, 1));
+      if (report.aiPriority?.level === 'critical') {
+        report.escalatedToBoth = true;
+      }
       db.reports.unshift(report);
+      syncAndPersistClusters(db);
       saveDb(db);
       return sendJson(req, res, 201, { referenceId, submittedAt: now, status: 'under_review' });
     }

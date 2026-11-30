@@ -2,13 +2,13 @@
 
 .staff-shell {
   min-height: 100dvh;
-  background-color: #f1f5f9;
+  background-color: #f8fafc;
   color: #0f172a;
   display: flex;
 }
 
 .staff-sidebar {
-  background-color: #0b162c;
+  background-color: #0f172a;
   color: #e2e8f0;
   border-right: 1px solid #1e293b;
 }

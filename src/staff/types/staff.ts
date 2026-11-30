@@ -1,5 +1,8 @@
+export type StaffPriorityLevel = 'critical' | 'high' | 'medium' | 'normal';
+
 export type StaffRoutePath =
   | '/demo-staff'
+  | '/demo-staff/priority-queue'
   | '/demo-staff/reports'
   | '/demo-staff/reports/:id'
   | '/demo-staff/evidence'
@@ -8,6 +11,11 @@ export type StaffRoutePath =
   | '/demo-staff/damage/:id'
   | '/demo-staff/missing-persons'
   | '/demo-staff/missing-persons/:id'
+  | '/demo-staff/shelter-complaints'
+  | '/demo-staff/map'
+  | '/demo-staff/clusters'
+  | '/demo-staff/clusters/:id'
+  | '/demo-staff/history'
   | '/demo-staff/field-verification'
   | '/demo-staff/field-verification/:id'
   | '/demo-staff/analytics'

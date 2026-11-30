@@ -28,9 +28,103 @@ export function getStaffApiBaseUrl(): string {
   return '';
 }
 
+export interface StaffPriorityInfo {
+  level: 'critical' | 'high' | 'medium' | 'normal';
+  priority?: 'CRITICAL' | 'HIGH' | 'MEDIUM' | 'NORMAL';
+  reason?: string;
+  explanation: string;
+  urgencyIndicators?: string[];
+  requiresHumanReview?: boolean;
+  insufficientInformation?: boolean;
+  summary?: string;
+  confidence?: number | null;
+  factors?: string[];
+  source?: 'gemini' | 'rules';
+  sourceLabel?: 'AI assessment' | 'Rule-based assessment';
+  evaluatedAt?: string;
+}
+
+export interface StaffPriorityOverride {
+  priority: 'critical' | 'high' | 'medium' | 'normal';
+  reason: string;
+  previousPriority: string;
+  aiRecommendedPriority: string;
+  actorId: string;
+  actorName: string;
+  actorRole: string;
+  timestamp: string;
+}
+
+export type ClusterStatus =
+  | 'potential_cluster'
+  | 'under_staff_review'
+  | 'confirmed_incident'
+  | 'monitoring'
+  | 'resolved';
+
+export interface StaffIncidentCluster {
+  id?: string;
+  clusterId: string;
+  title: string;
+  manualTitle?: string | null;
+  category: string;
+  damageCategory?: string | null;
+  locationLabel: string;
+  district?: string | null;
+  latitude: number | null;
+  longitude: number | null;
+  reportCount: number;
+  criticalCount?: number;
+  highCount?: number;
+  mediumCount?: number;
+  normalCount?: number;
+  pendingCount?: number;
+  verifiedCount?: number;
+  resolvedCount?: number;
+  firstReportedAt?: string;
+  reportIds: string[];
+  highestPriority: 'critical' | 'high' | 'medium' | 'normal';
+  status?: ClusterStatus;
+  latestSubmittedAt: string;
+  summary: string;
+  notes?: Array<{ actor: string; note: string; timestamp: string }>;
+  history?: Array<{ actor: string; action: string; note?: string; timestamp: string }>;
+  reports?: BackendStaffReportSummary[];
+  memberReports?: BackendStaffReportSummary[];
+  availableToAdd?: BackendStaffReportSummary[];
+}
+
+export interface StaffHotspotData {
+  areas: Array<{
+    area: string;
+    totalReports: number;
+    unresolvedCount: number;
+    recent24hCount: number;
+    criticalOrHighCount: number;
+  }>;
+  topCategories: Array<{ category: string; count: number }>;
+  increasingClusters: Array<{
+    clusterId: string;
+    title: string;
+    locationLabel: string;
+    reportCount: number;
+    pendingCount: number;
+    highestPriority: 'critical' | 'high' | 'medium' | 'normal';
+  }>;
+  totalReportsAnalyzed: number;
+  unresolvedTotal: number;
+  clusters: StaffIncidentCluster[];
+  mappableReports: BackendStaffReportSummary[];
+}
+
 export interface BackendStaffReportSummary {
   id: string;
   referenceId: string;
+  ownerId?: string;
+  submissionChannel?: 'guest' | 'personal';
+  assignedQueueRole?: string | null;
+  handedOverFrom?: string | null;
+  escalatedToBoth?: boolean;
   category: string;
   damageCategory?: string;
   title: string;
@@ -38,6 +132,8 @@ export interface BackendStaffReportSummary {
   status: string;
   severity?: string | null;
   locationLabel?: string;
+  district?: string | null;
+  locality?: string | null;
   latitude?: number | null;
   longitude?: number | null;
   assignedDepartment?: string;
@@ -45,10 +141,17 @@ export interface BackendStaffReportSummary {
   submittedAt: string;
   lastUpdatedAt?: string;
   photoCount: number;
+  photoVerifiedStatus?: 'Verified' | 'Needs Review' | 'No Photo';
   assessmentResult: string | null;
   gpsStatus: string | null;
   possibleDuplicate: boolean;
   aiSignalAvailable?: boolean;
+  aiPriority?: StaffPriorityInfo;
+  effectivePriority?: 'critical' | 'high' | 'medium' | 'normal';
+  staffPriorityOverride?: StaffPriorityOverride | null;
+  clusterId?: string | null;
+  clusterSize?: number;
+  clusterTitle?: string | null;
   staffDecision: {
     decision: string;
     note?: string;
@@ -87,6 +190,11 @@ export interface BackendStaffReportSummary {
 export interface BackendStaffReportDetail {
   id: string;
   referenceId: string;
+  ownerId?: string;
+  submissionChannel?: 'guest' | 'personal';
+  assignedQueueRole?: string | null;
+  handedOverFrom?: string | null;
+  escalatedToBoth?: boolean;
   category: string;
   damageCategory?: string;
   title: string;
@@ -94,12 +202,23 @@ export interface BackendStaffReportDetail {
   status: string;
   severity?: string;
   locationLabel?: string;
+  district?: string | null;
+  locality?: string | null;
   latitude?: number;
   longitude?: number;
   submittedAt: string;
   assignedDepartment?: string;
   departmentCode?: string;
   fullName?: string;
+  aiPriority?: StaffPriorityInfo;
+  effectivePriority?: 'critical' | 'high' | 'medium' | 'normal';
+  staffPriorityOverride?: StaffPriorityOverride | null;
+  relatedCluster?: StaffIncidentCluster | null;
+  timeline?: Array<{
+    status: string;
+    timestamp: string;
+    explanation: string;
+  }>;
   missingPersonDetails?: {
     fullName?: string;
     age?: string;
@@ -456,30 +575,390 @@ export async function submitLiveWorkflowUpdate(
   }
 }
 
+export async function fetchStaffClusters(): Promise<
+  | { ok: true; clusters: StaffIncidentCluster[] }
+  | { ok: false; status: number; error: string }
+> {
+  const baseUrl = getStaffApiBaseUrl();
+  if (!baseUrl) return { ok: false, status: 0, error: 'Backend URL is not configured.' };
+  try {
+    const res = await fetchWithTimeout(`${baseUrl}/api/staff/clusters`, {
+      credentials: 'include',
+      headers: { Accept: 'application/json' },
+    });
+    if (!res.ok) {
+      return { ok: false, status: res.status, error: `Failed to load clusters (HTTP ${res.status}).` };
+    }
+    const clusters = (await res.json()) as StaffIncidentCluster[];
+    return { ok: true, clusters };
+  } catch (err) {
+    return mapFetchError(err);
+  }
+}
+
+export async function fetchStaffClusterDetail(
+  clusterId: string
+): Promise<
+  | { ok: true; cluster: StaffIncidentCluster }
+  | { ok: false; status: number; error: string }
+> {
+  const baseUrl = getStaffApiBaseUrl();
+  if (!baseUrl) return { ok: false, status: 0, error: 'Backend URL is not configured.' };
+  try {
+    const res = await fetchWithTimeout(
+      `${baseUrl}/api/staff/clusters/${encodeURIComponent(clusterId)}`,
+      { credentials: 'include', headers: { Accept: 'application/json' } }
+    );
+    if (!res.ok) {
+      const body = (await res.json().catch(() => ({}))) as { error?: string };
+      return { ok: false, status: res.status, error: body.error || `Failed to load cluster (HTTP ${res.status}).` };
+    }
+    const cluster = (await res.json()) as StaffIncidentCluster;
+    return { ok: true, cluster };
+  } catch (err) {
+    return mapFetchError(err);
+  }
+}
+
+export async function fetchStaffHotspots(): Promise<
+  | { ok: true; data: StaffHotspotData }
+  | { ok: false; status: number; error: string }
+> {
+  const baseUrl = getStaffApiBaseUrl();
+  if (!baseUrl) return { ok: false, status: 0, error: 'Backend URL is not configured.' };
+  try {
+    const res = await fetchWithTimeout(`${baseUrl}/api/staff/hotspots`, {
+      credentials: 'include',
+      headers: { Accept: 'application/json' },
+    });
+    if (!res.ok) {
+      return { ok: false, status: res.status, error: `Failed to load hotspots (HTTP ${res.status}).` };
+    }
+    const data = (await res.json()) as StaffHotspotData;
+    return { ok: true, data };
+  } catch (err) {
+    return mapFetchError(err);
+  }
+}
+
+export async function confirmStaffCluster(
+  clusterId: string,
+  note?: string
+): Promise<
+  | { ok: true; cluster: StaffIncidentCluster }
+  | { ok: false; status: number; error: string }
+> {
+  const baseUrl = getStaffApiBaseUrl();
+  if (!baseUrl) return { ok: false, status: 0, error: 'Backend URL is not configured.' };
+  try {
+    const res = await fetchWithTimeout(
+      `${baseUrl}/api/staff/clusters/${encodeURIComponent(clusterId)}/confirm`,
+      {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({ note: note || '' }),
+      }
+    );
+    if (!res.ok) {
+      const body = (await res.json().catch(() => ({}))) as { error?: string };
+      return { ok: false, status: res.status, error: body.error || `Failed to confirm cluster (HTTP ${res.status}).` };
+    }
+    const cluster = (await res.json()) as StaffIncidentCluster;
+    return { ok: true, cluster };
+  } catch (err) {
+    return mapFetchError(err);
+  }
+}
+
+export async function removeReportFromCluster(
+  clusterId: string,
+  reportId: string,
+  reason?: string
+): Promise<
+  | { ok: true; cluster: StaffIncidentCluster }
+  | { ok: false; status: number; error: string }
+> {
+  const baseUrl = getStaffApiBaseUrl();
+  if (!baseUrl) return { ok: false, status: 0, error: 'Backend URL is not configured.' };
+  try {
+    const res = await fetchWithTimeout(
+      `${baseUrl}/api/staff/clusters/${encodeURIComponent(clusterId)}/remove-report`,
+      {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({ reportId, reason: reason || '' }),
+      }
+    );
+    if (!res.ok) {
+      const body = (await res.json().catch(() => ({}))) as { error?: string };
+      return { ok: false, status: res.status, error: body.error || `Failed to remove report (HTTP ${res.status}).` };
+    }
+    const cluster = (await res.json()) as StaffIncidentCluster;
+    return { ok: true, cluster };
+  } catch (err) {
+    return mapFetchError(err);
+  }
+}
+
+export async function addReportToCluster(
+  clusterId: string,
+  reportId: string,
+  reason?: string
+): Promise<
+  | { ok: true; cluster: StaffIncidentCluster }
+  | { ok: false; status: number; error: string }
+> {
+  const baseUrl = getStaffApiBaseUrl();
+  if (!baseUrl) return { ok: false, status: 0, error: 'Backend URL is not configured.' };
+  try {
+    const res = await fetchWithTimeout(
+      `${baseUrl}/api/staff/clusters/${encodeURIComponent(clusterId)}/add-report`,
+      {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({ reportId, reason: reason || '' }),
+      }
+    );
+    if (!res.ok) {
+      const body = (await res.json().catch(() => ({}))) as { error?: string };
+      return { ok: false, status: res.status, error: body.error || `Failed to add report (HTTP ${res.status}).` };
+    }
+    const cluster = (await res.json()) as StaffIncidentCluster;
+    return { ok: true, cluster };
+  } catch (err) {
+    return mapFetchError(err);
+  }
+}
+
+export async function updateStaffCluster(
+  clusterId: string,
+  payload: { title?: string; category?: string; status?: ClusterStatus; note?: string }
+): Promise<
+  | { ok: true; cluster: StaffIncidentCluster }
+  | { ok: false; status: number; error: string }
+> {
+  const baseUrl = getStaffApiBaseUrl();
+  if (!baseUrl) return { ok: false, status: 0, error: 'Backend URL is not configured.' };
+  try {
+    const res = await fetchWithTimeout(
+      `${baseUrl}/api/staff/clusters/${encodeURIComponent(clusterId)}/update`,
+      {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify(payload),
+      }
+    );
+    if (!res.ok) {
+      const body = (await res.json().catch(() => ({}))) as { error?: string };
+      return { ok: false, status: res.status, error: body.error || `Failed to update cluster (HTTP ${res.status}).` };
+    }
+    const cluster = (await res.json()) as StaffIncidentCluster;
+    return { ok: true, cluster };
+  } catch (err) {
+    return mapFetchError(err);
+  }
+}
+
+export function formatClusterStatus(status?: string): string {
+  switch (status) {
+    case 'confirmed_incident':
+      return 'Confirmed Incident';
+    case 'under_staff_review':
+      return 'Under Staff Review';
+    case 'monitoring':
+      return 'Monitoring';
+    case 'resolved':
+      return 'Resolved';
+    default:
+      return 'Potential Cluster';
+  }
+}
+
+export async function fetchStaffReliefApplications(): Promise<
+  | { ok: true; applications: Array<Record<string, unknown>> }
+  | { ok: false; status: number; error: string }
+> {
+  const baseUrl = getStaffApiBaseUrl();
+  if (!baseUrl) return { ok: false, status: 0, error: 'Backend URL is not configured.' };
+  try {
+    const res = await fetchWithTimeout(`${baseUrl}/api/staff/relief-applications`, {
+      credentials: 'include',
+      headers: { Accept: 'application/json' },
+    });
+    if (!res.ok) {
+      return { ok: false, status: res.status, error: `Failed to load relief applications (HTTP ${res.status}).` };
+    }
+    const applications = (await res.json()) as Array<Record<string, unknown>>;
+    return { ok: true, applications };
+  } catch (err) {
+    return mapFetchError(err);
+  }
+}
+
+export async function overrideStaffReportPriority(
+  reportId: string,
+  payload: {
+    priority: 'critical' | 'high' | 'medium' | 'normal';
+    reason: string;
+    escalateToBoth?: boolean;
+  }
+): Promise<
+  | { ok: true; report: BackendStaffReportDetail }
+  | { ok: false; status: number; error: string }
+> {
+  const baseUrl = getStaffApiBaseUrl();
+  if (!baseUrl) return { ok: false, status: 0, error: 'Backend URL is not configured.' };
+  try {
+    const res = await fetchWithTimeout(
+      `${baseUrl}/api/staff/reports/${encodeURIComponent(reportId)}/priority-override`,
+      {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify(payload),
+      }
+    );
+    if (!res.ok) {
+      const body = (await res.json().catch(() => ({}))) as { error?: string };
+      return { ok: false, status: res.status, error: body.error || `Failed to update priority (HTTP ${res.status}).` };
+    }
+    const report = (await res.json()) as BackendStaffReportDetail;
+    return { ok: true, report };
+  } catch (err) {
+    return mapFetchError(err);
+  }
+}
+
+export async function confirmStaffReportPriority(
+  reportId: string
+): Promise<
+  | { ok: true; report: BackendStaffReportDetail }
+  | { ok: false; status: number; error: string }
+> {
+  const baseUrl = getStaffApiBaseUrl();
+  if (!baseUrl) return { ok: false, status: 0, error: 'Backend URL is not configured.' };
+  try {
+    const res = await fetchWithTimeout(
+      `${baseUrl}/api/staff/reports/${encodeURIComponent(reportId)}/confirm-priority`,
+      {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({}),
+      }
+    );
+    if (!res.ok) {
+      const body = (await res.json().catch(() => ({}))) as { error?: string };
+      return { ok: false, status: res.status, error: body.error || `Failed to confirm priority (HTTP ${res.status}).` };
+    }
+    const report = (await res.json()) as BackendStaffReportDetail;
+    return { ok: true, report };
+  } catch (err) {
+    return mapFetchError(err);
+  }
+}
+
+export async function analyzeStaffReportPriority(
+  reportId: string
+): Promise<
+  | { ok: true; report: BackendStaffReportDetail }
+  | { ok: false; status: number; error: string }
+> {
+  const baseUrl = getStaffApiBaseUrl();
+  if (!baseUrl) return { ok: false, status: 0, error: 'Backend URL is not configured.' };
+  try {
+    const res = await fetchWithTimeout(
+      `${baseUrl}/api/staff/reports/${encodeURIComponent(reportId)}/analyze-priority`,
+      {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({}),
+      }
+    );
+    if (!res.ok) {
+      const body = (await res.json().catch(() => ({}))) as { error?: string };
+      return { ok: false, status: res.status, error: body.error || `Failed to analyze priority (HTTP ${res.status}).` };
+    }
+    const report = (await res.json()) as BackendStaffReportDetail;
+    return { ok: true, report };
+  } catch (err) {
+    return mapFetchError(err);
+  }
+}
+
+export async function handoverStaffReport(
+  reportId: string,
+  payload: {
+    targetRole: 'Operations Officer' | 'Administrator';
+    reason: string;
+    escalateToBoth?: boolean;
+  }
+): Promise<
+  | { ok: true; report: BackendStaffReportDetail }
+  | { ok: false; status: number; error: string }
+> {
+  const baseUrl = getStaffApiBaseUrl();
+  if (!baseUrl) return { ok: false, status: 0, error: 'Backend URL is not configured.' };
+  try {
+    const res = await fetchWithTimeout(
+      `${baseUrl}/api/staff/reports/${encodeURIComponent(reportId)}/handover`,
+      {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify(payload),
+      }
+    );
+    if (!res.ok) {
+      const body = (await res.json().catch(() => ({}))) as { error?: string };
+      return { ok: false, status: res.status, error: body.error || `Failed to hand over case (HTTP ${res.status}).` };
+    }
+    const report = (await res.json()) as BackendStaffReportDetail;
+    return { ok: true, report };
+  } catch (err) {
+    return mapFetchError(err);
+  }
+}
+
+export function isReportClosed(status: string): boolean {
+  const s = String(status || '').toLowerCase();
+  return s === 'resolved' || s === 'rejected';
+}
+
 export function formatBackendCategory(category: string): string {
   if (category === 'emergency') return 'Emergency';
-  if (category === 'damage') return 'Personal Damage';
-  if (category === 'missing_person') return 'Missing Persons';
-  return category;
+  if (category === 'damage') return 'Damage Report';
+  if (category === 'missing_person') return 'Missing Person';
+  if (category === 'shelter_complaint') return 'Shelter Complaint';
+  return category.replace(/_/g, ' ');
 }
 
 export function formatBackendStatus(status: string): string {
   switch (status) {
     case 'submitted':
     case 'received':
+    case 'forwarded':
       return 'Submitted';
     case 'under_review':
       return 'Under Review';
     case 'info_required':
-      return 'More Info Required';
+      return 'Needs More Information';
     case 'field_verification_required':
-      return 'Field Verification Required';
+      return 'Field Verification';
     case 'verified':
       return 'Verified';
+    case 'in_progress':
     case 'action_taken':
-      return 'Action Taken';
+      return 'In Progress';
     case 'resolved':
       return 'Resolved';
+    case 'rejected':
+      return 'Rejected';
     default:
       return status.replace(/_/g, ' ');
   }
@@ -493,10 +972,13 @@ export function backendStatusTone(
       return 'resolved';
     case 'verified':
       return 'verified';
+    case 'rejected':
+      return 'urgent';
     case 'field_verification_required':
     case 'info_required':
       return 'priority';
     case 'under_review':
+    case 'in_progress':
     case 'action_taken':
       return 'pending';
     default:
