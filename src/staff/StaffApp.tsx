@@ -21,62 +21,13 @@ const ReportsMonitoring = lazy(() =>
 const ReportDetailPage = lazy(() =>
   import('./pages/ReportDetailPage').then((m) => ({ default: m.ReportDetailPage }))
 );
-const ShelterComplaintsPage = lazy(() =>
-  import('./pages/ShelterComplaintsPage').then((m) => ({ default: m.ShelterComplaintsPage }))
-);
-const IncidentMapPage = lazy(() =>
-  import('./pages/IncidentMapPage').then((m) => ({ default: m.IncidentMapPage }))
-);
-const IncidentClustersPage = lazy(() =>
-  import('./pages/IncidentClustersPage').then((m) => ({ default: m.IncidentClustersPage }))
-);
-const IncidentClusterDetailPage = lazy(() =>
-  import('./pages/IncidentClusterDetailPage').then((m) => ({
-    default: m.IncidentClusterDetailPage,
-  }))
-);
-const HistoryPage = lazy(() =>
-  import('./pages/HistoryPage').then((m) => ({ default: m.HistoryPage }))
-);
-const EvidenceQueue = lazy(() =>
-  import('./pages/EvidenceQueue').then((m) => ({ default: m.EvidenceQueue }))
-);
-const EvidenceDetailPage = lazy(() =>
-  import('./pages/EvidenceDetailPage').then((m) => ({
-    default: m.EvidenceDetailPage,
-  }))
-);
-const DamageVerification = lazy(() =>
-  import('./pages/DamageVerification').then((m) => ({ default: m.DamageVerification }))
-);
-const DamageAssessmentDetailPage = lazy(() =>
-  import('./pages/DamageAssessmentDetailPage').then((m) => ({
-    default: m.DamageAssessmentDetailPage,
-  }))
-);
-const MissingPersons = lazy(() =>
-  import('./pages/MissingPersons').then((m) => ({ default: m.MissingPersons }))
-);
-const MissingPersonDetailPage = lazy(() =>
-  import('./pages/MissingPersonDetailPage').then((m) => ({
-    default: m.MissingPersonDetailPage,
-  }))
-);
-const FieldVerification = lazy(() =>
-  import('./pages/FieldVerification').then((m) => ({ default: m.FieldVerification }))
-);
-const FieldVerificationCasePage = lazy(() =>
-  import('./pages/FieldVerificationCasePage').then((m) => ({
-    default: m.FieldVerificationCasePage,
-  }))
-);
-const Analytics = lazy(() =>
-  import('./pages/Analytics').then((m) => ({ default: m.Analytics }))
+const ReliefApplicationsPage = lazy(() =>
+  import('./pages/ReliefApplicationsPage').then((m) => ({ default: m.ReliefApplicationsPage }))
 );
 
 function StaffLoadingFallback() {
   return (
-    <div className="min-h-dvh bg-slate-100 flex items-center justify-center p-6">
+    <div className="min-h-dvh bg-slate-50 flex items-center justify-center p-6">
       <div className="text-sm font-semibold text-slate-600">
         Loading Staff Operations Portal...
       </div>
@@ -98,7 +49,7 @@ function AccessRestricted({ moduleName }: { moduleName: string }) {
           Module Restricted for {getStaffRoleLabel(session?.role)}
         </h2>
         <p className="text-sm text-slate-600">
-          Your current demo role (<strong>{session?.staffId}</strong>) does not have
+          Your current staff role (<strong>{session?.staffId}</strong>) does not have
           permission to access <strong>{moduleName}</strong>.
         </p>
         <div className="pt-2">
@@ -107,7 +58,7 @@ function AccessRestricted({ moduleName }: { moduleName: string }) {
             onClick={() => navigate('/demo-staff', { replace: true })}
             className="px-4 py-2 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold transition-colors"
           >
-            Return to Overview
+            Return to Home
           </button>
         </div>
       </div>
@@ -156,6 +107,22 @@ export function StaffApp() {
             }
           />
           <Route
+            path="/demo-staff/reports"
+            element={
+              <RequireStaffRoute route="/demo-staff/reports" moduleName="Reports Queue">
+                <ReportsMonitoring />
+              </RequireStaffRoute>
+            }
+          />
+          <Route
+            path="/demo-staff/reports/:id"
+            element={
+              <RequireStaffRoute route="/demo-staff/reports/:id" moduleName="Report Details">
+                <ReportDetailPage />
+              </RequireStaffRoute>
+            }
+          />
+          <Route
             path="/demo-staff/priority-queue"
             element={
               <RequireStaffRoute
@@ -167,169 +134,13 @@ export function StaffApp() {
             }
           />
           <Route
-            path="/demo-staff/reports"
+            path="/demo-staff/relief-applications"
             element={
               <RequireStaffRoute
-                route="/demo-staff/reports"
-                moduleName="Reports Queue"
+                route="/demo-staff/relief-applications"
+                moduleName="Relief Applications"
               >
-                <ReportsMonitoring />
-              </RequireStaffRoute>
-            }
-          />
-          <Route
-            path="/demo-staff/reports/:id"
-            element={
-              <RequireStaffRoute
-                route="/demo-staff/reports/:id"
-                moduleName="Report Details"
-              >
-                <ReportDetailPage />
-              </RequireStaffRoute>
-            }
-          />
-          <Route
-            path="/demo-staff/shelter-complaints"
-            element={
-              <RequireStaffRoute
-                route="/demo-staff/shelter-complaints"
-                moduleName="Shelter Complaints"
-              >
-                <ShelterComplaintsPage />
-              </RequireStaffRoute>
-            }
-          />
-          <Route
-            path="/demo-staff/map"
-            element={
-              <RequireStaffRoute route="/demo-staff/map" moduleName="Incident Map">
-                <IncidentMapPage />
-              </RequireStaffRoute>
-            }
-          />
-          <Route
-            path="/demo-staff/clusters"
-            element={
-              <RequireStaffRoute
-                route="/demo-staff/clusters"
-                moduleName="Incident Clusters"
-              >
-                <IncidentClustersPage />
-              </RequireStaffRoute>
-            }
-          />
-          <Route
-            path="/demo-staff/clusters/:id"
-            element={
-              <RequireStaffRoute
-                route="/demo-staff/clusters/:id"
-                moduleName="Incident Cluster Details"
-              >
-                <IncidentClusterDetailPage />
-              </RequireStaffRoute>
-            }
-          />
-          <Route
-            path="/demo-staff/history"
-            element={
-              <RequireStaffRoute route="/demo-staff/history" moduleName="History">
-                <HistoryPage />
-              </RequireStaffRoute>
-            }
-          />
-          <Route
-            path="/demo-staff/evidence"
-            element={
-              <RequireStaffRoute
-                route="/demo-staff/evidence"
-                moduleName="Evidence Queue"
-              >
-                <EvidenceQueue />
-              </RequireStaffRoute>
-            }
-          />
-          <Route
-            path="/demo-staff/evidence/:id"
-            element={
-              <RequireStaffRoute
-                route="/demo-staff/evidence/:id"
-                moduleName="Evidence Details"
-              >
-                <EvidenceDetailPage />
-              </RequireStaffRoute>
-            }
-          />
-          <Route
-            path="/demo-staff/damage"
-            element={
-              <RequireStaffRoute
-                route="/demo-staff/damage"
-                moduleName="Damage Verification"
-              >
-                <DamageVerification />
-              </RequireStaffRoute>
-            }
-          />
-          <Route
-            path="/demo-staff/damage/:id"
-            element={
-              <RequireStaffRoute
-                route="/demo-staff/damage/:id"
-                moduleName="Damage Assessment Details"
-              >
-                <DamageAssessmentDetailPage />
-              </RequireStaffRoute>
-            }
-          />
-          <Route
-            path="/demo-staff/missing-persons"
-            element={
-              <RequireStaffRoute
-                route="/demo-staff/missing-persons"
-                moduleName="Missing Persons"
-              >
-                <MissingPersons />
-              </RequireStaffRoute>
-            }
-          />
-          <Route
-            path="/demo-staff/missing-persons/:id"
-            element={
-              <RequireStaffRoute
-                route="/demo-staff/missing-persons/:id"
-                moduleName="Missing Person Case Details"
-              >
-                <MissingPersonDetailPage />
-              </RequireStaffRoute>
-            }
-          />
-          <Route
-            path="/demo-staff/field-verification"
-            element={
-              <RequireStaffRoute
-                route="/demo-staff/field-verification"
-                moduleName="Field Verification"
-              >
-                <FieldVerification />
-              </RequireStaffRoute>
-            }
-          />
-          <Route
-            path="/demo-staff/field-verification/:id"
-            element={
-              <RequireStaffRoute
-                route="/demo-staff/field-verification/:id"
-                moduleName="Field Case Details"
-              >
-                <FieldVerificationCasePage />
-              </RequireStaffRoute>
-            }
-          />
-          <Route
-            path="/demo-staff/analytics"
-            element={
-              <RequireStaffRoute route="/demo-staff/analytics" moduleName="Analytics">
-                <Analytics />
+                <ReliefApplicationsPage />
               </RequireStaffRoute>
             }
           />

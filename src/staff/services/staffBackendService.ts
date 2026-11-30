@@ -1211,6 +1211,33 @@ export async function fetchStaffReliefApplications(): Promise<
   }
 }
 
+export async function updateStaffReliefApplicationStatus(
+  id: string,
+  status: 'submitted' | 'under_review' | 'info_required' | 'resolved' | 'rejected',
+  note?: string
+): Promise<{ ok: true; application: Record<string, unknown> } | { ok: false; error: string }> {
+  const baseUrl = getStaffApiBaseUrl();
+  if (!baseUrl) return { ok: false, error: 'Backend URL is not configured.' };
+  try {
+    const res = await fetchWithTimeout(
+      `${baseUrl}/api/staff/relief-applications/${encodeURIComponent(id)}/status`,
+      {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({ status, note: note || '' }),
+      }
+    );
+    const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+    if (!res.ok) {
+      return { ok: false, error: String(body.error || `HTTP ${res.status}`) };
+    }
+    return { ok: true, application: body };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Request failed' };
+  }
+}
+
 export async function overrideStaffReportPriority(
   reportId: string,
   payload: {

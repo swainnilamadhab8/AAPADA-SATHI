@@ -100,16 +100,10 @@ const STAFF_ACCOUNTS = [
 
 function isReportAllowedForStaffRole(report, role) {
   if (!report) return false;
+  if (report.category === 'relief') return false;
   const channel = getReportSubmissionChannel(report);
-  const assignedQueueRole = report.assignedQueueRole || null;
-  if (assignedQueueRole) {
-    if (assignedQueueRole === role) return true;
-    return Boolean(report.escalatedToBoth);
-  }
-  if (report.escalatedToBoth) return true;
-  const { effectivePriority } = getEffectivePriority(report);
-  if (effectivePriority === 'critical' && report.escalatedToBoth === true) {
-    return true;
+  if (report.assignedQueueRole) {
+    return report.assignedQueueRole === role;
   }
   if (role === 'Operations Officer') {
     return channel === 'guest';
@@ -2029,6 +2023,37 @@ const server = http.createServer(async (req, res) => {
         return sendJson(req, res, 403, { error: 'Restricted to Citizen Personal Case Officer' });
       }
       return sendJson(req, res, 200, db.reliefApplications || []);
+    }
+
+    if (
+      req.method === 'POST' &&
+      pathname.startsWith('/api/staff/relief-applications/') &&
+      pathname.endsWith('/status')
+    ) {
+      if (!staffSessionUser) return sendJson(req, res, 401, { error: 'Unauthorized' });
+      if (staffSessionUser.role !== 'Administrator') {
+        return sendJson(req, res, 403, { error: 'Restricted to Citizen Personal Case Officer' });
+      }
+      const id = decodeURIComponent(
+        pathname.replace('/api/staff/relief-applications/', '').replace('/status', '')
+      );
+      const app = (db.reliefApplications || []).find((a) => a.id === id || a.referenceId === id);
+      if (!app) return sendJson(req, res, 404, { error: 'Relief application not found' });
+      const body = await readJsonBody(req);
+      const nextStatus = String(body.status || '').trim().toLowerCase();
+      const note = String(body.note || '').trim();
+      const allowed = ['submitted', 'under_review', 'info_required', 'resolved', 'rejected'];
+      if (!allowed.includes(nextStatus)) {
+        return sendJson(req, res, 400, { error: 'Invalid relief application status.' });
+      }
+      const now = new Date().toISOString();
+      app.status = nextStatus;
+      app.updatedAt = now;
+      app.reviewedBy = staffSessionUser.name;
+      app.reviewedAt = now;
+      if (note) app.staffNote = note;
+      saveDb(db);
+      return sendJson(req, res, 200, app);
     }
 
     if (req.method === 'GET' && pathname === '/api/staff/eligible-staff') {

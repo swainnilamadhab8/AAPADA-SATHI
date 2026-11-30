@@ -2,18 +2,13 @@ import { useEffect } from 'react';
 import {
   Activity,
   AlertTriangle,
-  BarChart3,
-  Building2,
   ChevronLeft,
   ChevronRight,
   ClipboardList,
-  History,
+  HandCoins,
   Home,
-  Layers,
   LogOut,
-  MapPin,
   ShieldCheck,
-  Users,
   X,
 } from 'lucide-react';
 import { NavLink, useNavigate } from 'react-router-dom';
@@ -31,11 +26,16 @@ interface NavItem {
 
 export const STAFF_NAV_ITEMS: NavItem[] = [
   { to: '/demo-staff', label: 'Home', icon: Home, end: true },
-  { to: '/demo-staff/priority-queue', label: 'Priority Queue', icon: AlertTriangle },
   {
     to: '/demo-staff/reports',
     label: 'Guest Reports',
     icon: ClipboardList,
+    roleOnly: 'Operations Officer',
+  },
+  {
+    to: '/demo-staff/priority-queue',
+    label: 'Priority Queue',
+    icon: AlertTriangle,
     roleOnly: 'Operations Officer',
   },
   {
@@ -44,12 +44,12 @@ export const STAFF_NAV_ITEMS: NavItem[] = [
     icon: ClipboardList,
     roleOnly: 'Administrator',
   },
-  { to: '/demo-staff/missing-persons', label: 'Missing Persons', icon: Users },
-  { to: '/demo-staff/shelter-complaints', label: 'Shelter Complaints', icon: Building2 },
-  { to: '/demo-staff/map', label: 'Incident Map', icon: MapPin },
-  { to: '/demo-staff/clusters', label: 'Incident Clusters', icon: Layers },
-  { to: '/demo-staff/analytics', label: 'Situation Overview', icon: BarChart3 },
-  { to: '/demo-staff/history', label: 'History', icon: History },
+  {
+    to: '/demo-staff/relief-applications',
+    label: 'Relief Applications',
+    icon: HandCoins,
+    roleOnly: 'Administrator',
+  },
 ];
 
 export interface StaffSidebarProps {

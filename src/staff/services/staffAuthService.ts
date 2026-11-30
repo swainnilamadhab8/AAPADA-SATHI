@@ -18,28 +18,17 @@ export const DEMO_STAFF_ACCOUNTS: StaffRoleMeta[] = [
     displayName: 'Guest Report Officer',
     displayRole: 'Guest Report Officer',
     role: 'Operations Officer',
-    unit: 'Guest Response & Field Triage Desk',
+    unit: 'Guest Mode Reports Desk',
     initials: 'GR',
     permissionsSummary: [
-      'Guest Damage Reports & Emergency Reports',
-      'Guest Shelter Complaints',
-      'Guest Missing-Person Reports (contact masked)',
-      'AI Priority Queue & Incident Clusters',
-      'Controlled handover to Personal Case Officer',
+      'Guest Damage Reports & Missing-Person Reports',
+      'AI Priority Queue (Guest Mode only)',
+      'Verify, reject, or request more info',
     ],
     allowedRoutes: [
       '/demo-staff',
-      '/demo-staff/priority-queue',
       '/demo-staff/reports',
-      '/demo-staff/evidence',
-      '/demo-staff/damage',
-      '/demo-staff/missing-persons',
-      '/demo-staff/shelter-complaints',
-      '/demo-staff/map',
-      '/demo-staff/clusters',
-      '/demo-staff/history',
-      '/demo-staff/analytics',
-      '/demo-staff/field-verification',
+      '/demo-staff/priority-queue',
     ],
   },
   {
@@ -50,26 +39,14 @@ export const DEMO_STAFF_ACCOUNTS: StaffRoleMeta[] = [
     unit: 'Authenticated Citizen Cases & Relief Desk',
     initials: 'PC',
     permissionsSummary: [
-      'Personal Damage Reports & Relief Applications',
-      'Personal Shelter Complaints & Citizen Follow-ups',
-      'Personal Missing-Person Cases (authorized access)',
-      'AI Priority Queue, Map & Incident Clusters',
-      'Controlled handover with Guest Report Officer',
+      'Authenticated Personal Reports & Missing-Person Cases',
+      'Citizen Relief Applications',
+      'Follow-up & Case Status Updates',
     ],
     allowedRoutes: [
       '/demo-staff',
-      '/demo-staff/priority-queue',
       '/demo-staff/reports',
-      '/demo-staff/evidence',
-      '/demo-staff/damage',
-      '/demo-staff/missing-persons',
-      '/demo-staff/shelter-complaints',
-      '/demo-staff/map',
-      '/demo-staff/clusters',
-      '/demo-staff/history',
-      '/demo-staff/analytics',
-      '/demo-staff/field-verification',
-      '/demo-staff/analytics',
+      '/demo-staff/relief-applications',
     ],
   },
 ];
@@ -97,21 +74,6 @@ export function isRouteAllowedForRole(role: StaffRole, path: StaffRoutePath): bo
   }
   if (path === '/demo-staff/reports/:id') {
     return getAllowedRoutesForRole(role).includes('/demo-staff/reports');
-  }
-  if (path === '/demo-staff/clusters/:id') {
-    return getAllowedRoutesForRole(role).includes('/demo-staff/clusters');
-  }
-  if (path === '/demo-staff/evidence/:id') {
-    return getAllowedRoutesForRole(role).includes('/demo-staff/evidence');
-  }
-  if (path === '/demo-staff/damage/:id') {
-    return getAllowedRoutesForRole(role).includes('/demo-staff/damage');
-  }
-  if (path === '/demo-staff/missing-persons/:id') {
-    return getAllowedRoutesForRole(role).includes('/demo-staff/missing-persons');
-  }
-  if (path === '/demo-staff/field-verification/:id') {
-    return getAllowedRoutesForRole(role).includes('/demo-staff/field-verification');
   }
   return getAllowedRoutesForRole(role).includes(path);
 }
