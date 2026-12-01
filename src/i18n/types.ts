@@ -1333,6 +1333,15 @@ export interface TranslationDictionary {
     cardDamageTitle: string;
     cardDamageDesc: string;
     cardDamageAction: string;
+    cardHouseTitle: string;
+    cardHouseDesc: string;
+    cardCropTitle: string;
+    cardCropDesc: string;
+    cardLivestockTitle: string;
+    cardLivestockDesc: string;
+    cardStatusTitle: string;
+    cardStatusDesc: string;
+    profileShortcut: string;
     cardReliefTitle: string;
     cardReliefDesc: string;
     cardReliefAction: string;

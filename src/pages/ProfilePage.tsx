@@ -142,9 +142,7 @@ export function ProfilePage() {
                   <StatusBadge
                     label={
                       profile?.aadhaarVerified
-                        ? `${t.profile.aadhaarVerifiedBadge}${
-                            profile.aadhaarLast4 ? ` (XXXX-XXXX-${profile.aadhaarLast4})` : ''
-                          }`
+                        ? t.profile.aadhaarVerifiedBadge
                         : t.profile.aadhaarUnverifiedBadge
                     }
                     tone={profile?.aadhaarVerified ? 'success' : 'neutral'}

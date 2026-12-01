@@ -19,6 +19,7 @@ import {
   Button,
   Card,
   ErrorState,
+  FieldVoiceHelp,
   SelectField,
   StatusBadge,
   TextArea,
@@ -470,18 +471,30 @@ export function MissingPersonPage() {
       {step === 1 && (
         <div className="space-y-4">
           <Card className="space-y-4">
-            <TextInput
-              label={t.missingPerson.fullNameLabel}
-              placeholder={t.missingPerson.fullNamePlaceholder}
-              required
-              enableVoice
-              error={nameError}
-              value={fullName}
-              onChange={(e) => {
-                setFullName(e.target.value);
-                if (e.target.value.trim()) setNameError(undefined);
-              }}
-            />
+            <div className="space-y-1">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-slate-600">
+                  {t.missingPerson.fullNameLabel}
+                </span>
+                <FieldVoiceHelp
+                  label={t.missingPerson.fullNameLabel}
+                  enGuidance="Say or enter the full name of the missing person."
+                  orGuidance="ନିଖୋଜ ବ୍ୟକ୍ତିଙ୍କ ସମ୍ପୂର୍ଣ୍ଣ ନାମ ଏଠାରେ କୁହନ୍ତୁ କିମ୍ବା ଲେଖନ୍ତୁ।"
+                />
+              </div>
+              <TextInput
+                label=""
+                placeholder={t.missingPerson.fullNamePlaceholder}
+                required
+                enableVoice
+                error={nameError}
+                value={fullName}
+                onChange={(e) => {
+                  setFullName(e.target.value);
+                  if (e.target.value.trim()) setNameError(undefined);
+                }}
+              />
+            </div>
 
             <ToggleSwitch
               label={t.missingPerson.ageUnknownLabel}

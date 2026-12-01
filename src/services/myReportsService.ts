@@ -56,6 +56,15 @@ export interface CitizenReportRecord {
   evidence?: ReportEvidenceItem[];
   timeline?: ReportTimelineItem[];
   infoRequest?: AdditionalInfoRequest;
+  rejectionReason?: string;
+  evidenceVerification?: {
+    staffDecision?: {
+      decision?: string;
+      reason?: string;
+      note?: string;
+      timestamp?: string;
+    } | null;
+  } | null;
   locked?: boolean;
 }
 

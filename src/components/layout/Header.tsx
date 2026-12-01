@@ -1,4 +1,4 @@
-import { ArrowLeft, Bell, LogIn, Settings, ShieldAlert, User } from 'lucide-react';
+import { ArrowLeft, Bell, LogIn, Settings, ShieldAlert } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../auth/AuthContext';
 import { useAlerts } from '../../context/AlertsContext';
@@ -86,27 +86,17 @@ export function Header({
             </button>
           )}
 
-          {showProfileButton &&
-            (isAuthenticated ? (
-              <button
-                type="button"
-                onClick={() => navigate(ROUTES.dashboard)}
-                aria-label={t.nav.dashboard}
-                className="h-10 w-10 rounded-full flex items-center justify-center bg-white/10 hover:bg-white/20 active:bg-white/25 transition-colors"
-              >
-                <User className="h-5 w-5" aria-hidden="true" />
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => navigate(ROUTES.login)}
-                aria-label={t.login.headerBtn}
-                className="min-h-10 px-3 py-1.5 rounded-full bg-teal-600 hover:bg-teal-500 active:bg-teal-700 text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors shrink-0"
-              >
-                <LogIn className="h-4 w-4" aria-hidden="true" />
-                <span>{t.login.headerBtn}</span>
-              </button>
-            ))}
+          {showProfileButton && !isAuthenticated && (
+            <button
+              type="button"
+              onClick={() => navigate(ROUTES.login)}
+              aria-label={t.login.headerBtn}
+              className="min-h-10 px-3 py-1.5 rounded-full bg-teal-600 hover:bg-teal-500 active:bg-teal-700 text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors shrink-0"
+            >
+              <LogIn className="h-4 w-4" aria-hidden="true" />
+              <span>{t.login.headerBtn}</span>
+            </button>
+          )}
 
           {showSettingsButton && (
             <button

@@ -28,6 +28,9 @@ const CitizenDashboardPage = lazy(() =>
 const ComponentShowcasePage = lazy(() =>
   import('./pages/ComponentShowcasePage').then((m) => ({ default: m.ComponentShowcasePage }))
 );
+const PersonalLossReportPage = lazy(() =>
+  import('./pages/PersonalLossReportPage').then((m) => ({ default: m.PersonalLossReportPage }))
+);
 const DamageReportPage = lazy(() =>
   import('./pages/DamageReportPage').then((m) => ({ default: m.DamageReportPage }))
 );
@@ -150,6 +153,30 @@ function CitizenApp() {
                         element={
                           <RequireAuth>
                             <DamageReportPage />
+                          </RequireAuth>
+                        }
+                      />
+                      <Route
+                        path={ROUTES.reportHouse}
+                        element={
+                          <RequireAuth>
+                            <PersonalLossReportPage domain="house_shelter" />
+                          </RequireAuth>
+                        }
+                      />
+                      <Route
+                        path={ROUTES.reportCrop}
+                        element={
+                          <RequireAuth>
+                            <PersonalLossReportPage domain="crop_agriculture" />
+                          </RequireAuth>
+                        }
+                      />
+                      <Route
+                        path={ROUTES.reportLivestock}
+                        element={
+                          <RequireAuth>
+                            <PersonalLossReportPage domain="livestock_poultry" />
                           </RequireAuth>
                         }
                       />

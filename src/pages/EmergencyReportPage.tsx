@@ -492,7 +492,7 @@ export function EmergencyReportPage() {
               orGuidance="ଆପଣଙ୍କ ଜରୁରୀ ପରିସ୍ଥିତି ସହ ମେଳ ଖାଉଥିବା ଚିତ୍ରକୁ ଛୁଅନ୍ତୁ।"
             />
           </div>
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          <div className="grid grid-cols-2 gap-3">
             {categories.map((cat) => {
               const selected = category === cat.id;
               return (
@@ -507,7 +507,7 @@ export function EmergencyReportPage() {
                     }
                   }}
                   className={[
-                    'relative w-full min-h-[156px] rounded-2xl border-2 p-2.5 flex flex-col items-center justify-between gap-2 text-center transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-royal-600 focus-visible:ring-offset-2',
+                    'relative aspect-square w-full rounded-2xl border-2 p-2.5 flex flex-col items-center justify-center gap-2 text-center transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-royal-600 focus-visible:ring-offset-2',
                     selected
                       ? 'bg-red-50 border-red-600 ring-2 ring-red-500/30 text-red-950 font-bold shadow-md'
                       : 'bg-white border-slate-200 text-navy-900 font-semibold shadow-card hover:border-royal-400 hover:shadow-md',
@@ -516,18 +516,18 @@ export function EmergencyReportPage() {
                   aria-label={language === 'or' ? `${cat.label} (${cat.enLabel})` : cat.label}
                 >
                   {selected && (
-                    <span className="inline-flex items-center gap-1 rounded-full bg-red-600 px-2 py-0.5 text-[11px] font-bold text-white shadow-sm self-end">
+                    <span className="absolute top-1.5 right-1.5 z-10 inline-flex items-center gap-1 rounded-full bg-red-600 px-2 py-0.5 text-[10px] font-bold text-white shadow-sm">
                       <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
                       {t.emergencyReport.selectedBadge}
                     </span>
                   )}
-                  <div className="w-full flex-1 flex items-center justify-center">
+                  <div className="w-full flex items-center justify-center">
                     <EmergencyCategoryVisual category={cat.id} selected={selected} />
                   </div>
                   <div className="w-full space-y-0.5">
-                    <span className="block text-sm leading-tight">{cat.label}</span>
+                    <span className="block text-xs sm:text-sm leading-tight">{cat.label}</span>
                     {language === 'or' && (
-                      <span className="block text-[11px] font-medium text-slate-500 leading-tight">
+                      <span className="block text-[10px] font-medium text-slate-500 leading-tight">
                         {cat.enLabel}
                       </span>
                     )}

@@ -54,6 +54,26 @@ export interface UploadedPhoto {
   validation?: PhotoValidationSummary;
 }
 
+export interface PhotoEvidenceMetadata {
+  latitude: number | null;
+  longitude: number | null;
+  capturedAt: string | null;
+  gpsAccuracyMeters: number | null;
+  gpsSource: 'exif' | 'browser_geolocation' | 'none';
+}
+
+export interface PersonalLossDetails {
+  lossDomain: 'house_shelter' | 'crop_agriculture' | 'livestock_poultry';
+  subType: string;
+  district: string;
+  block: string;
+  gramPanchayat: string;
+  village: string;
+  estimatedArea?: string;
+  animalCount?: string;
+  photoEvidenceMeta?: PhotoEvidenceMetadata;
+}
+
 export interface DamageReportSubmission {
   category: DamageCategory;
   photos: UploadedPhoto[];
@@ -62,6 +82,8 @@ export interface DamageReportSubmission {
   whereHappened: string;
   additionalDetails?: string;
   clientRequestId?: string;
+  requireGeotaggedPhoto?: boolean;
+  personalLossDetails?: PersonalLossDetails;
 }
 
 export type SubmitDamageResult =
@@ -179,6 +201,12 @@ export async function submitDamageReport(
     }
     if (payload.clientRequestId) {
       formData.append('clientRequestId', payload.clientRequestId);
+    }
+    if (payload.requireGeotaggedPhoto) {
+      formData.append('requireGeotaggedPhoto', 'true');
+    }
+    if (payload.personalLossDetails) {
+      formData.append('personalLossDetails', JSON.stringify(payload.personalLossDetails));
     }
     for (const p of payload.photos) {
       if (p.status === 'ready') {

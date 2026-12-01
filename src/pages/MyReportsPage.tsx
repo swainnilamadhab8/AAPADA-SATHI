@@ -100,10 +100,8 @@ export function MyReportsPage() {
 
   const filterChips: { value: CategoryFilter; label: string }[] = [
     { value: 'all', label: t.myReports.tabAll },
-    { value: 'emergency', label: t.myReports.tabEmergency },
     { value: 'damage', label: t.myReports.tabDamage },
     { value: 'missing_person', label: t.myReports.tabMissing },
-    { value: 'relief', label: t.myReports.tabRelief },
   ];
 
   return (
@@ -244,7 +242,7 @@ export function MyReportsPage() {
                 </p>
               </div>
               <div className="grid grid-cols-1 gap-2.5 pt-1">
-                <Button variant="primary" fullWidth onClick={() => navigate(ROUTES.report)}>
+                <Button variant="primary" fullWidth onClick={() => navigate(ROUTES.dashboard)}>
                   {t.myReports.reportDamageBtn}
                 </Button>
                 <Button

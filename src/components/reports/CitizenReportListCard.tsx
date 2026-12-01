@@ -2,7 +2,7 @@ import { Calendar, ChevronRight, Clock, MapPin } from 'lucide-react';
 import { useLanguage } from '../../i18n/LanguageContext';
 import type { CitizenReportRecord } from '../../services/myReportsService';
 import { Button, Card, StatusBadge } from '../ui';
-import { getCitizenCategoryMeta, getCitizenStatusMeta } from './reportTrackingHelpers';
+import { getCitizenCategoryMeta, getCitizenReportProgress, getCitizenStatusMeta } from './reportTrackingHelpers';
 
 export interface CitizenReportListCardProps {
   report: CitizenReportRecord;
@@ -13,7 +13,16 @@ export function CitizenReportListCard({ report, onViewDetails }: CitizenReportLi
   const { t } = useLanguage();
   const catMeta = getCitizenCategoryMeta(report.category, t);
   const statusMeta = getCitizenStatusMeta(report.status, t);
+  const progress = getCitizenReportProgress(report.status);
   const Icon = catMeta.icon;
+
+  const rejectionReason =
+    report.status === 'unable_to_verify'
+      ? report.rejectionReason ||
+        report.evidenceVerification?.staffDecision?.reason ||
+        report.evidenceVerification?.staffDecision?.note ||
+        null
+      : null;
 
   return (
     <Card className="space-y-3" padding="md">
@@ -63,6 +72,36 @@ export function CitizenReportListCard({ report, onViewDetails }: CitizenReportLi
             </span>
           )}
         </div>
+      </div>
+
+      <div className="space-y-2">
+        <div
+          className="h-2 w-full rounded-full bg-slate-100 overflow-hidden"
+          role="progressbar"
+          aria-valuenow={progress.percent}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-label={statusMeta.label}
+        >
+          <div
+            className={`h-full rounded-full transition-all ${progress.toneClass}`}
+            style={{ width: `${progress.percent}%` }}
+          />
+        </div>
+
+        {report.status === 'info_required' && report.infoRequest?.message && (
+          <div className="rounded-xl bg-amber-50 border border-amber-200 p-2.5 text-xs text-amber-950">
+            <span className="font-bold">{t.myReports.statusInfoRequired}: </span>
+            <span>{report.infoRequest.message}</span>
+          </div>
+        )}
+
+        {rejectionReason && (
+          <div className="rounded-xl bg-red-50 border border-red-200 p-2.5 text-xs text-red-900">
+            <span className="font-bold">{t.myReports.statusUnableToVerify}: </span>
+            <span>{rejectionReason}</span>
+          </div>
+        )}
       </div>
 
       <Button

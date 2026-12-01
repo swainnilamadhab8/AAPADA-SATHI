@@ -40,6 +40,24 @@ export const DEPARTMENT_ROUTING = {
     nameOr: 'ଜିଲ୍ଲା ରାଜସ୍ୱ ଓ ଗୃହ କ୍ଷତି ଆକଳନ ସେଲ୍',
     slaHours: 24,
   },
+  house_shelter: {
+    code: 'DEPT-REVENUE-BLDG',
+    name: 'District Revenue & Structural Assessment Cell',
+    nameOr: 'ଜିଲ୍ଲା ରାଜସ୍ୱ ଓ ଗୃହ କ୍ଷତି ଆକଳନ ସେଲ୍',
+    slaHours: 24,
+  },
+  crop_agriculture: {
+    code: 'DEPT-AGRI',
+    name: 'Department of Agriculture & Farmers Empowerment',
+    nameOr: 'କୃଷି ଓ କୃଷକ ସଶକ୍ତିକରଣ ବିଭାଗ',
+    slaHours: 24,
+  },
+  livestock_poultry: {
+    code: 'DEPT-ARD',
+    name: 'Fisheries & Animal Resources Development (ARD)',
+    nameOr: 'ମତ୍ସ୍ୟ ଓ ପ୍ରାଣୀ ସମ୍ପଦ ବିକାଶ ବିଭାଗ',
+    slaHours: 12,
+  },
   public_property: {
     code: 'DEPT-PUBLIC-INFRA',
     name: 'Municipal / Block Public Infrastructure Unit',

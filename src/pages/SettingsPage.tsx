@@ -3,7 +3,6 @@ import {
   Bell,
   BookOpen,
   Bot,
-  HandCoins,
   Info,
   Lock,
   LogOut,
@@ -384,14 +383,6 @@ export function SettingsPage() {
             onClick={() => navigate(ROUTES.volunteer)}
           >
             {t.volunteer.pageTitle}
-          </Button>
-          <Button
-            variant="outline"
-            fullWidth
-            leftIcon={<HandCoins className="h-4 w-4 text-royal-600" aria-hidden="true" />}
-            onClick={() => navigate(ROUTES.relief)}
-          >
-            {t.relief.pageTitle}
           </Button>
           <Button
             variant="ghost"

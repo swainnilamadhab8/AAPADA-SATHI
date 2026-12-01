@@ -1024,6 +1024,24 @@ const server = http.createServer(async (req, res) => {
         return sendJson(req, res, 400, { error: 'Damage description is required.' });
       }
       const whereHappened = String(fields.whereHappened || location.locality || 'Odisha').trim();
+      const requireGeotaggedPhoto =
+        fields.requireGeotaggedPhoto === 'true' ||
+        ['house_shelter', 'crop_agriculture', 'livestock_poultry'].includes(category);
+
+      let personalLossDetails = null;
+      try {
+        if (fields.personalLossDetails) {
+          personalLossDetails = JSON.parse(fields.personalLossDetails);
+        }
+      } catch {
+        personalLossDetails = null;
+      }
+
+      if (requireGeotaggedPhoto && files.length === 0) {
+        return sendJson(req, res, 400, {
+          error: 'At least one geotagged damage photo is required for this report.',
+        });
+      }
 
       for (const f of files) {
         if (!detectSafeImageExt(f.buffer)) {
@@ -1047,6 +1065,29 @@ const server = http.createServer(async (req, res) => {
           reportLocation: location,
           knownHashes: db.photoHashes || {},
         });
+
+        const exifHasGps =
+          typeof aiResult?.exif?.latitude === 'number' &&
+          typeof aiResult?.exif?.longitude === 'number';
+        const metaLat = personalLossDetails?.photoEvidenceMeta?.latitude;
+        const metaLon = personalLossDetails?.photoEvidenceMeta?.longitude;
+        const metaHasGps =
+          typeof metaLat === 'number' &&
+          Number.isFinite(metaLat) &&
+          typeof metaLon === 'number' &&
+          Number.isFinite(metaLon);
+        const locHasGps =
+          typeof location?.latitude === 'number' &&
+          Number.isFinite(location.latitude) &&
+          typeof location?.longitude === 'number' &&
+          Number.isFinite(location.longitude);
+
+        if (requireGeotaggedPhoto && !exifHasGps && !metaHasGps && !locHasGps) {
+          return sendJson(req, res, 400, {
+            error:
+              'Usable GPS location is required with your photo evidence. Please enable location permission or upload a geotagged photo.',
+          });
+        }
         if (aiResult.hash) {
           db.photoHashes[aiResult.hash] = {
             at: now,
@@ -1116,6 +1157,7 @@ const server = http.createServer(async (req, res) => {
         locationLabel: whereHappened,
         latitude: location.latitude,
         longitude: location.longitude,
+        personalLossDetails: personalLossDetails || undefined,
         assignedDepartment: dept.name,
         departmentCode: dept.code,
         evidence,

@@ -12,7 +12,7 @@ export function EmergencyCategoryVisual({
   switch (category) {
     case 'trapped_rescue':
       return (
-        <svg viewBox="0 0 160 100" className="w-full h-24 sm:h-28 rounded-xl" aria-hidden="true">
+        <svg viewBox="0 0 160 100" className="w-full max-w-[136px] aspect-[16/10] rounded-xl" aria-hidden="true">
           <rect width="160" height="100" rx="12" fill={bg} />
           {/* Sky */}
           <rect x="0" y="0" width="160" height="62" rx="12" fill="#DBEAFE" />
@@ -34,7 +34,7 @@ export function EmergencyCategoryVisual({
 
     case 'road_blocked':
       return (
-        <svg viewBox="0 0 160 100" className="w-full h-24 sm:h-28 rounded-xl" aria-hidden="true">
+        <svg viewBox="0 0 160 100" className="w-full max-w-[136px] aspect-[16/10] rounded-xl" aria-hidden="true">
           <rect width="160" height="100" rx="12" fill="#ECFDF5" />
           {/* Road */}
           <polygon points="18,100 54,40 106,40 142,100" fill="#475569" />
@@ -54,7 +54,7 @@ export function EmergencyCategoryVisual({
 
     case 'electric_hazard':
       return (
-        <svg viewBox="0 0 160 100" className="w-full h-24 sm:h-28 rounded-xl" aria-hidden="true">
+        <svg viewBox="0 0 160 100" className="w-full max-w-[136px] aspect-[16/10] rounded-xl" aria-hidden="true">
           <rect width="160" height="100" rx="12" fill="#FEFCE8" />
           {/* Ground */}
           <rect x="0" y="76" width="160" height="24" fill="#CBD5E1" />
@@ -72,7 +72,7 @@ export function EmergencyCategoryVisual({
 
     case 'fire_hazard':
       return (
-        <svg viewBox="0 0 160 100" className="w-full h-24 sm:h-28 rounded-xl" aria-hidden="true">
+        <svg viewBox="0 0 160 100" className="w-full max-w-[136px] aspect-[16/10] rounded-xl" aria-hidden="true">
           <rect width="160" height="100" rx="12" fill="#FFF7ED" />
           {/* Gas Cylinder */}
           <rect x="102" y="42" width="30" height="44" rx="8" fill="#DC2626" stroke="#7F1D1D" strokeWidth="2" />
@@ -88,7 +88,7 @@ export function EmergencyCategoryVisual({
 
     case 'medical_emergency':
       return (
-        <svg viewBox="0 0 160 100" className="w-full h-24 sm:h-28 rounded-xl" aria-hidden="true">
+        <svg viewBox="0 0 160 100" className="w-full max-w-[136px] aspect-[16/10] rounded-xl" aria-hidden="true">
           <rect width="160" height="100" rx="12" fill="#FEF2F2" />
           {/* Ambulance Body */}
           <rect x="22" y="34" width="84" height="44" rx="8" fill="#FFFFFF" stroke="#CBD5E1" strokeWidth="2" />
@@ -109,7 +109,7 @@ export function EmergencyCategoryVisual({
 
     case 'flood_water':
       return (
-        <svg viewBox="0 0 160 100" className="w-full h-24 sm:h-28 rounded-xl" aria-hidden="true">
+        <svg viewBox="0 0 160 100" className="w-full max-w-[136px] aspect-[16/10] rounded-xl" aria-hidden="true">
           <rect width="160" height="100" rx="12" fill="#E0F2FE" />
           {/* Rain Cloud */}
           <circle cx="46" cy="24" r="12" fill="#94A3B8" />
@@ -128,7 +128,7 @@ export function EmergencyCategoryVisual({
 
     case 'lightning_storm':
       return (
-        <svg viewBox="0 0 160 100" className="w-full h-24 sm:h-28 rounded-xl" aria-hidden="true">
+        <svg viewBox="0 0 160 100" className="w-full max-w-[136px] aspect-[16/10] rounded-xl" aria-hidden="true">
           <rect width="160" height="100" rx="12" fill="#1E293B" />
           {/* Storm Cloud */}
           <circle cx="52" cy="28" r="16" fill="#64748B" />
@@ -152,7 +152,7 @@ export function EmergencyCategoryVisual({
     case 'other_urgent':
     default:
       return (
-        <svg viewBox="0 0 160 100" className="w-full h-24 sm:h-28 rounded-xl" aria-hidden="true">
+        <svg viewBox="0 0 160 100" className="w-full max-w-[136px] aspect-[16/10] rounded-xl" aria-hidden="true">
           <rect width="160" height="100" rx="12" fill="#FFF1F2" />
           {/* Radiating Alert Rings */}
           <circle cx="80" cy="52" r="38" fill="none" stroke="#FCA5A5" strokeWidth="2.5" strokeDasharray="5 4" />

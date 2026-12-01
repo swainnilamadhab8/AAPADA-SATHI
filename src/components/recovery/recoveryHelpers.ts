@@ -30,6 +30,12 @@ export function getRecoveryCategoryLabel(
       return t.recovery.catRoad;
     case 'building':
       return t.recovery.catBuilding;
+    case 'house_shelter':
+      return t.citizenDashboard.cardHouseTitle;
+    case 'crop_agriculture':
+      return t.citizenDashboard.cardCropTitle;
+    case 'livestock_poultry':
+      return t.citizenDashboard.cardLivestockTitle;
     case 'flooding':
       return t.recovery.catFlooding;
     case 'infrastructure':
@@ -50,7 +56,12 @@ export function getRecoveryCategoryIcon(category: RecoveryCategory) {
     case 'road':
       return TrafficCone;
     case 'building':
+    case 'house_shelter':
       return Home;
+    case 'crop_agriculture':
+      return TreePine;
+    case 'livestock_poultry':
+      return AlertCircle;
     case 'flooding':
       return Waves;
     case 'infrastructure':
@@ -71,8 +82,12 @@ export function getRecoveryCategoryMarkerClass(category: RecoveryCategory): stri
     case 'road':
       return 'bg-amber-600 text-white border-white';
     case 'building':
+    case 'house_shelter':
     case 'flooding':
       return 'bg-royal-600 text-white border-white';
+    case 'crop_agriculture':
+    case 'livestock_poultry':
+      return 'bg-teal-600 text-white border-white';
     case 'infrastructure':
     case 'other':
       return 'bg-navy-900 text-white border-white';

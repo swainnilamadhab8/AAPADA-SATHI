@@ -86,7 +86,7 @@ export function getCitizenStatusMeta(
       return {
         label: t.myReports.statusUnableToVerify,
         meaning: t.myReports.meaningUnableToVerify,
-        tone: 'neutral',
+        tone: 'critical',
       };
     case 'closed':
       return {
@@ -94,5 +94,30 @@ export function getCitizenStatusMeta(
         meaning: t.myReports.meaningClosed,
         tone: 'neutral',
       };
+  }
+}
+
+export function getCitizenReportProgress(status: CitizenReportStatus): {
+  percent: number;
+  toneClass: string;
+} {
+  switch (status) {
+    case 'submitted':
+    case 'received':
+      return { percent: 25, toneClass: 'bg-royal-600' };
+    case 'under_review':
+      return { percent: 45, toneClass: 'bg-amber-500' };
+    case 'info_required':
+      return { percent: 50, toneClass: 'bg-red-500' };
+    case 'verified':
+    case 'forwarded':
+      return { percent: 70, toneClass: 'bg-royal-600' };
+    case 'in_progress':
+      return { percent: 85, toneClass: 'bg-royal-600' };
+    case 'resolved':
+    case 'closed':
+      return { percent: 100, toneClass: 'bg-teal-600' };
+    case 'unable_to_verify':
+      return { percent: 100, toneClass: 'bg-red-600' };
   }
 }

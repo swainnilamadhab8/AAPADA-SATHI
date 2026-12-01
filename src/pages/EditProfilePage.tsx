@@ -21,9 +21,7 @@ import {
 } from '../services/locationDirectoryService';
 import {
   fetchCitizenProfile,
-  requestMockAadhaarOtp,
   saveCitizenProfile,
-  verifyMockAadhaarOtp,
   type CitizenProfileData,
 } from '../services/profileService';
 
@@ -56,15 +54,6 @@ export function EditProfilePage() {
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [discardDialogOpen, setDiscardDialogOpen] = useState(false);
-
-  // Mock Aadhaar verification state (full number is NEVER persisted)
-  const [aadhaarInput, setAadhaarInput] = useState('');
-  const [aadhaarError, setAadhaarError] = useState<string | undefined>();
-  const [otpStepOpen, setOtpStepOpen] = useState(false);
-  const [otpInput, setOtpInput] = useState('');
-  const [otpError, setOtpError] = useState<string | undefined>();
-  const [otpNotice, setOtpNotice] = useState<string | null>(null);
-  const [aadhaarBusy, setAadhaarBusy] = useState(false);
 
   useEffect(() => {
     if (!isAuthenticated) return;
@@ -197,79 +186,6 @@ export function EditProfilePage() {
     setLanguage(form.preferredLanguage);
     setInitial(form);
     setSavedNotice(t.profile.savedNotice);
-  };
-
-  const handleRequestMockOtp = async () => {
-    setAadhaarError(undefined);
-    setOtpError(undefined);
-    setOtpNotice(null);
-
-    const digits = aadhaarInput.replace(/\D/g, '');
-    if (!/^\d{12}$/.test(digits)) {
-      setAadhaarError(t.profile.aadhaarInvalidError);
-      return;
-    }
-
-    const last4 = digits.slice(-4);
-    // Immediately mask Aadhaar input in memory; never store full 12 digits.
-    setAadhaarInput(`XXXX-XXXX-${last4}`);
-    setAadhaarBusy(true);
-    const res = await requestMockAadhaarOtp(last4);
-    setAadhaarBusy(false);
-
-    if (res.rateLimited) {
-      setAadhaarError(t.profile.aadhaarRateLimitError);
-      return;
-    }
-    if (!res.ok) {
-      setAadhaarError(t.profile.aadhaarVerifyFailedError);
-      return;
-    }
-    setOtpStepOpen(true);
-    setOtpNotice(t.profile.mockOtpSentNotice);
-  };
-
-  const handleVerifyMockOtp = async () => {
-    setOtpError(undefined);
-    const cleanOtp = otpInput.trim();
-    if (!/^\d{6}$/.test(cleanOtp)) {
-      setOtpError(t.profile.otpInvalidError);
-      return;
-    }
-
-    setAadhaarBusy(true);
-    const res = await verifyMockAadhaarOtp(cleanOtp);
-    setAadhaarBusy(false);
-
-    if (res.rateLimited) {
-      setOtpError(t.profile.aadhaarRateLimitError);
-      return;
-    }
-    if (!res.ok || !res.aadhaarVerified) {
-      setOtpError(t.profile.aadhaarVerifyFailedError);
-      return;
-    }
-
-    setForm((prev) => ({
-      ...prev,
-      aadhaarVerified: true,
-      aadhaarVerificationMode: 'MOCK_PROTOTYPE',
-      aadhaarLast4: res.aadhaarLast4,
-      aadhaarVerifiedAt: res.aadhaarVerifiedAt,
-    }));
-    setInitial((prev) =>
-      prev
-        ? {
-            ...prev,
-            aadhaarVerified: true,
-            aadhaarVerificationMode: 'MOCK_PROTOTYPE',
-            aadhaarLast4: res.aadhaarLast4,
-            aadhaarVerifiedAt: res.aadhaarVerifiedAt,
-          }
-        : prev
-    );
-    setOtpStepOpen(false);
-    setOtpInput('');
   };
 
   const labelFor = (item: { name: string; nameOr?: string }) =>
@@ -432,22 +348,18 @@ export function EditProfilePage() {
         </Button>
       </form>
 
-      {/* C. Aadhaar Verification Section (Mock Prototype) */}
-      <Card className="space-y-4 border-amber-200 bg-amber-50/30">
+      {/* C. Aadhaar Verification Status (Read-Only) */}
+      <Card className="space-y-3 border-slate-200 bg-slate-50/70">
         <div className="flex items-start justify-between gap-2">
           <h2 className="text-base font-bold text-navy-900">{t.profile.aadhaarSection}</h2>
-          <StatusBadge label={t.profile.aadhaarMockBadge} tone="warning" />
+          <Lock className="h-4 w-4 text-slate-400 shrink-0" aria-hidden="true" />
         </div>
 
-        <p className="text-xs text-slate-700 leading-relaxed">{t.profile.aadhaarMockNotice}</p>
-
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
           <StatusBadge
             label={
               form.aadhaarVerified
-                ? `${t.profile.aadhaarVerifiedBadge}${
-                    form.aadhaarLast4 ? ` (XXXX-XXXX-${form.aadhaarLast4})` : ''
-                  }`
+                ? t.profile.aadhaarVerifiedBadge
                 : t.profile.aadhaarUnverifiedBadge
             }
             tone={form.aadhaarVerified ? 'success' : 'neutral'}
@@ -459,64 +371,6 @@ export function EditProfilePage() {
             </span>
           )}
         </div>
-
-        {!form.aadhaarVerified && (
-          <div className="space-y-3">
-            <TextInput
-              label={t.profile.aadhaarLabel}
-              placeholder={t.profile.aadhaarPlaceholder}
-              inputMode="numeric"
-              maxLength={14}
-              error={aadhaarError}
-              value={aadhaarInput}
-              onChange={(e) => {
-                setAadhaarInput(e.target.value);
-                setAadhaarError(undefined);
-              }}
-            />
-
-            <Button
-              type="button"
-              variant="outline"
-              fullWidth
-              loading={aadhaarBusy}
-              onClick={() => void handleRequestMockOtp()}
-            >
-              {t.profile.verifyAadhaarBtn}
-            </Button>
-
-            {otpStepOpen && (
-              <div className="space-y-3 pt-2 border-t border-amber-200">
-                {otpNotice && (
-                  <p className="text-xs font-semibold text-royal-700 bg-royal-50 p-2.5 rounded-lg">
-                    {otpNotice}
-                  </p>
-                )}
-                <TextInput
-                  label={t.profile.otpLabel}
-                  placeholder={t.profile.otpPlaceholder}
-                  inputMode="numeric"
-                  maxLength={6}
-                  error={otpError}
-                  value={otpInput}
-                  onChange={(e) => {
-                    setOtpInput(e.target.value);
-                    setOtpError(undefined);
-                  }}
-                />
-                <Button
-                  type="button"
-                  variant="teal"
-                  fullWidth
-                  loading={aadhaarBusy}
-                  onClick={() => void handleVerifyMockOtp()}
-                >
-                  {t.profile.verifyOtpBtn}
-                </Button>
-              </div>
-            )}
-          </div>
-        )}
       </Card>
 
       <ConfirmationDialog

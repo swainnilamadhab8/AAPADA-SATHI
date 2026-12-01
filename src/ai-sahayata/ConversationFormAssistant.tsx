@@ -38,6 +38,9 @@ export function ConversationFormAssistant({
 
   const categoryLabels: Record<DamageCategory, { en: string; or: string }> = {
     building: { en: 'House / Building Damage', or: 'ଘର / କୋଠା କ୍ଷତି' },
+    house_shelter: { en: 'House & Shelter Damage', or: 'ଘର ଓ ଆଶ୍ରୟସ୍ଥଳ କ୍ଷତି' },
+    crop_agriculture: { en: 'Crop & Agriculture Damage', or: 'ଫସଲ ଓ କୃଷି କ୍ଷତି' },
+    livestock_poultry: { en: 'Livestock & Poultry Loss', or: 'ଗୃହପାଳିତ ପଶୁ ଓ କୁକୁଡ଼ା କ୍ଷତି' },
     tree: { en: 'Fallen Tree', or: 'ପଡ଼ିଥିବା ଗଛ' },
     electric_pole: { en: 'Electric Pole / Wire', or: 'ବିଦ୍ୟୁତ୍ ଖୁଣ୍ଟ / ତାର' },
     road: { en: 'Damaged / Blocked Road', or: 'ରାସ୍ତା କ୍ଷତି / ଅବରୋଧ' },

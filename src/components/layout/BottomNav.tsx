@@ -21,7 +21,6 @@ export function BottomNav() {
     ? [
         { to: ROUTES.dashboard, label: t.nav.dashboard, icon: LayoutDashboard, end: true },
         { to: ROUTES.home, label: t.nav.publicHome, icon: Home, end: true },
-        { to: ROUTES.report, label: t.nav.damage, icon: FileWarning, end: false },
         { to: ROUTES.myReports, label: t.nav.myReports, icon: ClipboardList, end: false },
         { to: ROUTES.profile, label: t.nav.profile, icon: User, end: false },
       ]
@@ -39,7 +38,7 @@ export function BottomNav() {
       className="fixed bottom-0 left-0 right-0 z-30 flex justify-center pointer-events-none"
     >
       <div className="w-full max-w-md bg-white border-t border-slate-200 shadow-nav safe-bottom pointer-events-auto">
-        <ul className="grid grid-cols-5">
+        <ul className={`grid ${items.length === 4 ? 'grid-cols-4' : 'grid-cols-5'}`}>
           {items.map((item) => {
             const Icon = item.icon;
             return (
