@@ -1321,6 +1321,7 @@ const server = http.createServer(async (req, res) => {
         road_blocked: { code: 'DEPT-PWD-ROADS', name: 'PWD / Rural Works Road Clearance Division' },
         medical_emergency: { code: 'DEPT-HEALTH-108', name: '108 Emergency Medical & Ambulance Desk' },
         fire_hazard: { code: 'DEPT-FIRE', name: 'Odisha Fire & Emergency Services' },
+        lightning_storm: { code: 'DEPT-DEOC', name: 'District Emergency Operations Centre (DEOC)' },
         other_urgent: { code: 'DEPT-DEOC', name: 'District Emergency Operations Centre (DEOC)' },
       };
       const dept = deptMap[category] || deptMap.other_urgent;

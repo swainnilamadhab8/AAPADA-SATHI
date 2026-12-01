@@ -3,11 +3,12 @@ import type { DamageLocation } from './damageReportService';
 
 export type EmergencyCategory =
   | 'trapped_rescue'
-  | 'flood_water'
-  | 'electric_hazard'
   | 'road_blocked'
-  | 'medical_emergency'
+  | 'electric_hazard'
   | 'fire_hazard'
+  | 'medical_emergency'
+  | 'flood_water'
+  | 'lightning_storm'
   | 'other_urgent';
 
 import type { PhotoValidationSummary } from './photoValidationService';

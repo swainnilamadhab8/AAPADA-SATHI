@@ -3,23 +3,19 @@ import {
   AlertTriangle,
   CheckCircle2,
   Clock,
-  Flame,
-  HeartPulse,
   Info,
-  LifeBuoy,
-  TrafficCone,
   UploadCloud,
-  Waves,
-  Zap,
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
 import { AppShell } from '../components/layout';
 import { PendingQueueCard } from '../components/offline/PendingQueueCard';
 import { DamageLocationPicker, GuestPhotoUploader } from '../components/reporting';
-import { Button, Card, ErrorState, StatusBadge, TextArea, TextInput } from '../components/ui';
+import { EmergencyCategoryVisual } from '../components/reporting/EmergencyCategoryVisual';
+import { Button, Card, ErrorState, FieldVoiceHelp, StatusBadge, TextArea, TextInput } from '../components/ui';
 import { useConnectivity } from '../context/ConnectivityContext';
 import { useLanguage } from '../i18n/LanguageContext';
+import { isTtsSupported, speakText } from '../services/ttsService';
 import { ROUTES } from '../routes/routes';
 import type { DamageLocation } from '../services/damageReportService';
 import {
@@ -61,7 +57,7 @@ function loadDraft(): EmergencyDraft {
 }
 
 export function EmergencyReportPage() {
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
   const { user } = useAuth();
   const { status: connStatus, queuedItems, addToQueue, syncNow, isSyncing } = useConnectivity();
   const navigate = useNavigate();
@@ -131,14 +127,15 @@ export function EmergencyReportPage() {
     void saveIdbDraft(DRAFT_KEY, { ...draft, savedPhotos });
   }, [category, location, description, contactPhone, photos]);
 
-  const categories: { id: EmergencyCategory; label: string; icon: typeof LifeBuoy }[] = [
-    { id: 'trapped_rescue', label: t.emergencyReport.catTrapped, icon: LifeBuoy },
-    { id: 'flood_water', label: t.emergencyReport.catFlood, icon: Waves },
-    { id: 'electric_hazard', label: t.emergencyReport.catElectric, icon: Zap },
-    { id: 'road_blocked', label: t.emergencyReport.catRoad, icon: TrafficCone },
-    { id: 'medical_emergency', label: t.emergencyReport.catMedical, icon: HeartPulse },
-    { id: 'fire_hazard', label: t.emergencyReport.catFire, icon: Flame },
-    { id: 'other_urgent', label: t.emergencyReport.catOther, icon: AlertTriangle },
+  const categories: { id: EmergencyCategory; label: string; enLabel: string }[] = [
+    { id: 'trapped_rescue', label: t.emergencyReport.catTrapped, enLabel: 'Trapped / Rescue' },
+    { id: 'road_blocked', label: t.emergencyReport.catRoad, enLabel: 'Fallen Tree / Blocked Road' },
+    { id: 'electric_hazard', label: t.emergencyReport.catElectric, enLabel: 'Fallen Electric Pole' },
+    { id: 'fire_hazard', label: t.emergencyReport.catFire, enLabel: 'Fire / Gas Hazard' },
+    { id: 'medical_emergency', label: t.emergencyReport.catMedical, enLabel: 'Medical Emergency' },
+    { id: 'flood_water', label: t.emergencyReport.catFlood, enLabel: 'Flood' },
+    { id: 'lightning_storm', label: t.emergencyReport.catLightning, enLabel: 'Lightning / Storm' },
+    { id: 'other_urgent', label: t.emergencyReport.catOther, enLabel: 'Other Emergency' },
   ];
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -487,10 +484,16 @@ export function EmergencyReportPage() {
 
       <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
         <Card className="space-y-3">
-          <p className="text-sm font-bold text-navy-900">{t.emergencyReport.categoryLabel}</p>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-sm font-bold text-navy-900">{t.emergencyReport.categoryLabel}</p>
+            <FieldVoiceHelp
+              label={t.emergencyReport.categoryLabel}
+              enGuidance="Tap the picture that best matches your emergency."
+              orGuidance="ଆପଣଙ୍କ ଜରୁରୀ ପରିସ୍ଥିତି ସହ ମେଳ ଖାଉଥିବା ଚିତ୍ରକୁ ଛୁଅନ୍ତୁ।"
+            />
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             {categories.map((cat) => {
-              const Icon = cat.icon;
               const selected = category === cat.id;
               return (
                 <button
@@ -499,22 +502,36 @@ export function EmergencyReportPage() {
                   onClick={() => {
                     setCategory(cat.id);
                     setCatError(undefined);
+                    if (isTtsSupported()) {
+                      speakText(cat.label, language, { speechId: `emergency-cat-${cat.id}` });
+                    }
                   }}
                   className={[
-                    'aspect-square w-full rounded-2xl border p-3 flex flex-col items-center justify-center gap-3 text-center transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-royal-600 focus-visible:ring-offset-2',
+                    'relative w-full min-h-[156px] rounded-2xl border-2 p-2.5 flex flex-col items-center justify-between gap-2 text-center transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-royal-600 focus-visible:ring-offset-2',
                     selected
-                      ? 'bg-red-50 border-red-600 text-red-900 font-bold shadow-md'
+                      ? 'bg-red-50 border-red-600 ring-2 ring-red-500/30 text-red-950 font-bold shadow-md'
                       : 'bg-white border-slate-200 text-navy-900 font-semibold shadow-card hover:border-royal-400 hover:shadow-md',
                   ].join(' ')}
                   aria-pressed={selected}
+                  aria-label={language === 'or' ? `${cat.label} (${cat.enLabel})` : cat.label}
                 >
-                  <span className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl ${selected ? 'bg-red-100' : 'bg-royal-50'}`}>
-                    <Icon
-                      className={`h-6 w-6 ${selected ? 'text-red-600' : 'text-royal-600'}`}
-                      aria-hidden="true"
-                    />
-                  </span>
-                  <span className="text-sm leading-tight">{cat.label}</span>
+                  {selected && (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-red-600 px-2 py-0.5 text-[11px] font-bold text-white shadow-sm self-end">
+                      <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+                      {t.emergencyReport.selectedBadge}
+                    </span>
+                  )}
+                  <div className="w-full flex-1 flex items-center justify-center">
+                    <EmergencyCategoryVisual category={cat.id} selected={selected} />
+                  </div>
+                  <div className="w-full space-y-0.5">
+                    <span className="block text-sm leading-tight">{cat.label}</span>
+                    {language === 'or' && (
+                      <span className="block text-[11px] font-medium text-slate-500 leading-tight">
+                        {cat.enLabel}
+                      </span>
+                    )}
+                  </div>
                 </button>
               );
             })}

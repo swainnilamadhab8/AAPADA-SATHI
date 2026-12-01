@@ -1189,7 +1189,9 @@ export interface TranslationDictionary {
     catRoad: string;
     catMedical: string;
     catFire: string;
+    catLightning: string;
     catOther: string;
+    selectedBadge: string;
     descLabel: string;
     descPlaceholder: string;
     descError: string;
