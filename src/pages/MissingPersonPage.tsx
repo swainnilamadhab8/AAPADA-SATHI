@@ -707,9 +707,21 @@ export function MissingPersonPage() {
       {/* Step 4: Review & Submit */}
       {step === 4 && (
         <div className="space-y-4">
+          <Card className="border-royal-200 bg-royal-50/50 space-y-1.5">
+            <div className="flex items-start gap-2.5">
+              <Info className="h-5 w-5 text-royal-700 shrink-0 mt-0.5" aria-hidden="true" />
+              <p className="text-xs text-slate-700 leading-relaxed">
+                Please check your report carefully. After final submission, your report will be sent to the Staff Officer for review.
+              </p>
+            </div>
+          </Card>
+
           <Card className="divide-y divide-slate-100 text-sm" padding="none">
             <div className="p-4 flex items-start justify-between gap-3">
               <div className="space-y-1">
+                <p className="text-xs font-bold uppercase tracking-wide text-slate-500">
+                  Category: Missing People Report
+                </p>
                 <p className="text-xs font-bold text-slate-500">
                   {t.missingPerson.reviewPersonSection}
                 </p>
@@ -780,15 +792,15 @@ export function MissingPersonPage() {
           </Card>
 
           <div className="grid grid-cols-2 gap-3">
-            <Button variant="outline" onClick={() => setStep(3)} disabled={submitting}>
-              {t.damageReport.backBtn}
+            <Button variant="outline" onClick={() => setStep(1)} disabled={submitting}>
+              Edit Report
             </Button>
             <Button
               variant="primary"
               loading={submitting}
               onClick={() => void handleSubmit()}
             >
-              {submitting ? t.missingPerson.submittingBtn : t.missingPerson.submitBtn}
+              {submitting ? t.missingPerson.submittingBtn : 'Confirm & Submit'}
             </Button>
           </div>
         </div>

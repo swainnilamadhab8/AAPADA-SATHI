@@ -13,7 +13,6 @@ import {
   TrafficCone,
   TreePine,
   Waves,
-  Zap,
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
@@ -111,12 +110,6 @@ export function DamageReportPage() {
     icon: typeof TreePine;
   }[] = [
     { id: 'tree', title: t.recovery.catTree, desc: t.damageReport.catTreeDesc, icon: TreePine },
-    {
-      id: 'electric_pole',
-      title: t.recovery.catElectricPole,
-      desc: t.damageReport.catElectricPoleDesc,
-      icon: Zap,
-    },
     {
       id: 'building',
       title: t.recovery.catBuilding,

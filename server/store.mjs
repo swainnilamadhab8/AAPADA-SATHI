@@ -242,49 +242,7 @@ function createSeedData() {
         updatedAt: now,
       },
     ],
-    reports: [
-      {
-        id: 'rep-seed-101',
-        ownerId: 'citizen-demo-1',
-        referenceId: 'ODC-DMG-2026-101',
-        category: 'damage',
-        damageCategory: 'electric_pole',
-        title: 'Electric Pole Damage — Konark Market Chhak',
-        description: '11kV electric pole tilted and sparks observed after wind gust.',
-        submittedAt: '2026-11-24T09:15:00Z',
-        updatedAt: now,
-        status: 'in_progress',
-        locationLabel: 'Konark, Puri',
-        latitude: 19.8902,
-        longitude: 86.0981,
-        assignedDepartment: 'TPCODL / Energy & Power Restoration Wing',
-        departmentCode: 'DEPT-ENERGY',
-        aiVerification: {
-          verified: true,
-          confidence: 0.92,
-          severity: 'high',
-          summary: 'AI verified electrical infrastructure damage and routed to TPCODL Energy Wing.',
-        },
-        timeline: [
-          {
-            status: 'submitted',
-            timestamp: '2026-11-24T09:15:00Z',
-            explanation: 'Damage report submitted by citizen.',
-          },
-          {
-            status: 'verified',
-            timestamp: '2026-11-24T09:15:10Z',
-            explanation:
-              'AI Photo Verification passed (92% confidence). Auto-routed to TPCODL / Energy & Power Restoration Wing.',
-          },
-          {
-            status: 'in_progress',
-            timestamp: now,
-            explanation: 'Line crew dispatched for pole stabilization and power isolation.',
-          },
-        ],
-      },
-    ],
+    reports: [],
     reliefPrograms: [
       {
         id: 'relief-house-damage',

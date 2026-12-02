@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   CheckCircle2,
+  Edit3,
   Home,
+  Info,
   PawPrint,
   ShieldCheck,
   Sprout,
@@ -76,6 +78,11 @@ export function PersonalLossReportPage({ domain }: PersonalLossReportPageProps) 
   const [submitting, setSubmitting] = useState(false);
   const [submitResult, setSubmitResult] = useState<SubmitDamageResult | null>(null);
   const [queuedNotice, setQueuedNotice] = useState(false);
+  const [isReviewing, setIsReviewing] = useState(false);
+
+  const detailsSectionRef = useRef<HTMLDivElement>(null);
+  const locationSectionRef = useRef<HTMLDivElement>(null);
+  const evidenceSectionRef = useRef<HTMLDivElement>(null);
 
   const submitLockRef = useRef(false);
   const clientRequestIdRef = useRef(
@@ -259,10 +266,7 @@ export function PersonalLossReportPage({ domain }: PersonalLossReportPageProps) 
     };
   }, [domain, language, t]);
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (submitLockRef.current) return;
-
+  const validateForm = (): boolean => {
     let valid = true;
     if (!subType) {
       setSubTypeError(
@@ -330,7 +334,37 @@ export function PersonalLossReportPage({ domain }: PersonalLossReportPageProps) 
       setPhotoError(undefined);
     }
 
-    if (!valid) return;
+    return valid;
+  };
+
+  const handleReviewStep = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!validateForm()) return;
+    setSubmitError(null);
+    setIsReviewing(true);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleEditSection = (section: 'details' | 'location' | 'evidence') => {
+    setIsReviewing(false);
+    setSubmitError(null);
+    const targetRef =
+      section === 'details'
+        ? detailsSectionRef
+        : section === 'location'
+          ? locationSectionRef
+          : evidenceSectionRef;
+    requestAnimationFrame(() => {
+      targetRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+  };
+
+  const handleConfirmSubmit = async () => {
+    if (submitLockRef.current) return;
+    if (!validateForm()) {
+      setIsReviewing(false);
+      return;
+    }
 
     const effectiveLat = photoMeta?.latitude ?? location.latitude;
     const effectiveLon = photoMeta?.longitude ?? location.longitude;
@@ -504,8 +538,161 @@ export function PersonalLossReportPage({ domain }: PersonalLossReportPageProps) 
         />
       </Card>
 
-      <form onSubmit={(e) => void handleSubmit(e)} noValidate className="space-y-4">
-        <Card className="space-y-4">
+      {isReviewing ? (
+        <div className="space-y-4">
+          <Card className="border-royal-200 bg-royal-50/50 space-y-2">
+            <div className="flex items-start gap-2.5">
+              <Info className="h-5 w-5 text-royal-700 shrink-0 mt-0.5" aria-hidden="true" />
+              <div className="space-y-1">
+                <h3 className="text-base font-bold text-navy-900">
+                  {language === 'or'
+                    ? 'ଚୂଡ଼ାନ୍ତ ଦାଖଲ ପୂର୍ବରୁ ରିପୋର୍ଟ ସମୀକ୍ଷା କରନ୍ତୁ'
+                    : 'Review Your Report Before Final Submission'}
+                </h3>
+                <p className="text-xs text-slate-700 leading-relaxed">
+                  {language === 'or'
+                    ? 'ଦୟାକରି ଆପଣଙ୍କ ରିପୋର୍ଟ ସତର୍କତାର ସହିତ ଯାଞ୍ଚ କରନ୍ତୁ। ଚୂଡ଼ାନ୍ତ ଦାଖଲ ପରେ, ଆପଣଙ୍କ ରିପୋର୍ଟ ସମୀକ୍ଷା ପାଇଁ ଷ୍ଟାଫ୍ ଅଧିକାରୀଙ୍କ ନିକଟକୁ ପଠାଯିବ।'
+                    : 'Please check your report carefully. After final submission, your report will be sent to the Staff Officer for review.'}
+                </p>
+              </div>
+            </div>
+          </Card>
+
+          <Card className="divide-y divide-slate-100 text-sm" padding="none">
+            <div className="p-4 flex items-start justify-between gap-3">
+              <div className="space-y-1">
+                <p className="text-xs font-bold uppercase tracking-wide text-slate-500">
+                  {language === 'or' ? 'ବର୍ଗ ଓ କ୍ଷତି ବିବରଣୀ' : 'Category & Loss Details'}
+                </p>
+                <p className="text-base font-bold text-navy-900">{domainConfig.pageTitle}</p>
+                <p className="text-xs text-slate-700">
+                  <strong>{domainConfig.primaryLabel}:</strong>{' '}
+                  {domainConfig.primaryOptions.find((o) => o.value === subType)?.label || subType}
+                </p>
+                {domainConfig.secondaryLabel && secondaryType && (
+                  <p className="text-xs text-slate-700">
+                    <strong>{domainConfig.secondaryLabel}:</strong>{' '}
+                    {domainConfig.secondaryOptions?.find((o) => o.value === secondaryType)?.label ||
+                      secondaryType}
+                  </p>
+                )}
+                {estimatedArea.trim() && (
+                  <p className="text-xs text-slate-700">
+                    <strong>{language === 'or' ? 'କ୍ଷତିଗ୍ରସ୍ତ ଜମି:' : 'Estimated Area:'}</strong>{' '}
+                    {estimatedArea}
+                  </p>
+                )}
+                {animalCount.trim() && (
+                  <p className="text-xs text-slate-700">
+                    <strong>{language === 'or' ? 'ପଶୁ ସଂଖ୍ୟା:' : 'Animals Affected:'}</strong>{' '}
+                    {animalCount}
+                  </p>
+                )}
+                <p className="text-xs text-slate-700 pt-1">{description}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => handleEditSection('details')}
+                className="inline-flex items-center gap-1 text-xs font-bold text-royal-600 min-h-9 px-2.5 rounded-lg hover:bg-royal-50 shrink-0"
+              >
+                <Edit3 className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{t.damageReport.editBtn}</span>
+              </button>
+            </div>
+
+            <div className="p-4 flex items-start justify-between gap-3">
+              <div className="space-y-1">
+                <p className="text-xs font-bold uppercase tracking-wide text-slate-500">
+                  {language === 'or' ? 'ନାଗରିକ ଓ ଠିକଣା ବିବରଣୀ' : 'Citizen & Location Details'}
+                </p>
+                {user?.name && (
+                  <p className="text-xs text-slate-700">
+                    <strong>{language === 'or' ? 'ନାଗରିକ:' : 'Citizen:'}</strong> {user.name}
+                  </p>
+                )}
+                <p className="text-xs text-slate-800 font-semibold">
+                  {[village, gramPanchayat, block, district].filter(Boolean).join(', ')}
+                </p>
+                {typeof (photoMeta?.latitude ?? location.latitude) === 'number' &&
+                  typeof (photoMeta?.longitude ?? location.longitude) === 'number' && (
+                    <p className="text-[11px] font-mono text-slate-500">
+                      GPS: {(photoMeta?.latitude ?? location.latitude)?.toFixed(5)},{' '}
+                      {(photoMeta?.longitude ?? location.longitude)?.toFixed(5)}
+                    </p>
+                  )}
+              </div>
+              <button
+                type="button"
+                onClick={() => handleEditSection('location')}
+                className="inline-flex items-center gap-1 text-xs font-bold text-royal-600 min-h-9 px-2.5 rounded-lg hover:bg-royal-50 shrink-0"
+              >
+                <Edit3 className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{t.damageReport.editBtn}</span>
+              </button>
+            </div>
+
+            <div className="p-4 flex items-start justify-between gap-3">
+              <div className="space-y-2">
+                <p className="text-xs font-bold uppercase tracking-wide text-slate-500">
+                  {language === 'or'
+                    ? `ଅପଲୋଡ୍ ହୋଇଥିବା ଫଟୋ (${photos.length})`
+                    : `Uploaded Photographs (${photos.length})`}
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {photos.map((p) => (
+                    <img
+                      key={p.id}
+                      src={p.previewUrl}
+                      alt={p.fileName || 'Uploaded damage photo'}
+                      className="h-16 w-16 rounded-xl object-cover border border-slate-200"
+                    />
+                  ))}
+                </div>
+                {photoMeta?.capturedAt && (
+                  <p className="text-[11px] text-slate-500">
+                    {language === 'or' ? 'ଫଟୋ ସମୟ:' : 'Captured:'}{' '}
+                    {new Date(photoMeta.capturedAt).toLocaleString()}
+                  </p>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => handleEditSection('evidence')}
+                className="inline-flex items-center gap-1 text-xs font-bold text-royal-600 min-h-9 px-2.5 rounded-lg hover:bg-royal-50 shrink-0"
+              >
+                <Edit3 className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{t.damageReport.editBtn}</span>
+              </button>
+            </div>
+          </Card>
+
+          {submitError && (
+            <ErrorState title={t.damageReport.submitErrorTitle} description={submitError} />
+          )}
+
+          <div className="grid grid-cols-2 gap-3">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={submitting}
+              onClick={() => setIsReviewing(false)}
+            >
+              {language === 'or' ? 'ରିପୋର୍ଟ ସଂଶୋଧନ କରନ୍ତୁ' : 'Edit Report'}
+            </Button>
+            <Button
+              type="button"
+              variant="primary"
+              loading={submitting}
+              onClick={() => void handleConfirmSubmit()}
+            >
+              {language === 'or' ? 'ନିଶ୍ଚିତ କରି ଦାଖଲ କରନ୍ତୁ' : 'Confirm & Submit'}
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <form onSubmit={handleReviewStep} noValidate className="space-y-4">
+          <div ref={detailsSectionRef}>
+            <Card className="space-y-4">
           <div className="space-y-1.5">
             <div className="flex items-center justify-between gap-2">
               <label className="text-sm font-bold text-navy-900">
@@ -632,8 +819,10 @@ export function PersonalLossReportPage({ domain }: PersonalLossReportPageProps) 
             />
           </div>
         </Card>
+          </div>
 
         {/* Address & Location */}
+          <div ref={locationSectionRef}>
         <Card className="space-y-3">
           <div className="flex items-center justify-between gap-2">
             <h3 className="text-sm font-bold text-navy-900">
@@ -737,30 +926,34 @@ export function PersonalLossReportPage({ domain }: PersonalLossReportPageProps) 
             </p>
           )}
 
-          <div className="pt-2 border-t border-slate-100">
-            <DamageLocationPicker value={location} onChange={setLocation} />
+              <div className="pt-2 border-t border-slate-100">
+                <DamageLocationPicker value={location} onChange={setLocation} />
+              </div>
+            </Card>
           </div>
-        </Card>
 
-        {/* Mandatory Geotagged Photo */}
-        <GeotaggedPhotoCapture
-          category={domain}
-          photos={photos}
-          photoMeta={photoMeta}
-          error={photoError}
-          onChange={(nextPhotos, nextMeta) => {
-            setPhotos(nextPhotos);
-            setPhotoMeta(nextMeta);
-            setPhotoError(undefined);
-          }}
-        />
+          {/* Mandatory Geotagged Photo */}
+          <div ref={evidenceSectionRef}>
+            <GeotaggedPhotoCapture
+              category={domain}
+              photos={photos}
+              photoMeta={photoMeta}
+              error={photoError}
+              onChange={(nextPhotos, nextMeta) => {
+                setPhotos(nextPhotos);
+                setPhotoMeta(nextMeta);
+                setPhotoError(undefined);
+              }}
+            />
+          </div>
 
-        {submitError && <ErrorState title={t.damageReport.submitErrorTitle} description={submitError} />}
+          {submitError && <ErrorState title={t.damageReport.submitErrorTitle} description={submitError} />}
 
-        <Button type="submit" variant="primary" size="lg" fullWidth loading={submitting}>
-          {t.damageReport.submitBtn}
-        </Button>
-      </form>
+          <Button type="submit" variant="primary" size="lg" fullWidth>
+            {language === 'or' ? 'ରିପୋର୍ଟ ସମୀକ୍ଷା କରନ୍ତୁ' : 'Review Report'}
+          </Button>
+        </form>
+      )}
     </AppShell>
   );
 }
