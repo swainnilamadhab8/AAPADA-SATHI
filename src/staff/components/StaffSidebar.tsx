@@ -108,9 +108,9 @@ export function StaffSidebar({
       canAccessRoute(item.to) && (!item.roleOnly || item.roleOnly === session?.role)
   );
 
-  const handleLogout = () => {
-    logoutStaff();
+  const handleLogout = async () => {
     onCloseMobile();
+    await logoutStaff();
     navigate('/demo-staff/login', { replace: true });
   };
 

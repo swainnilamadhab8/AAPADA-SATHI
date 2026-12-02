@@ -108,7 +108,13 @@ export function readStoredStaffSession(): {
   expired: boolean;
 } {
   try {
-    const raw = localStorage.getItem(STAFF_SESSION_KEY);
+    // Clean up any legacy localStorage session key so stale sessions never auto-login.
+    localStorage.removeItem(STAFF_SESSION_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+  try {
+    const raw = sessionStorage.getItem(STAFF_SESSION_KEY);
     if (!raw) return { session: null, expired: false };
     const parsed = JSON.parse(raw) as StaffSession;
     if (
@@ -117,11 +123,11 @@ export function readStoredStaffSession(): {
       typeof parsed.role !== 'string' ||
       typeof parsed.expiresAt !== 'number'
     ) {
-      localStorage.removeItem(STAFF_SESSION_KEY);
+      sessionStorage.removeItem(STAFF_SESSION_KEY);
       return { session: null, expired: false };
     }
     if (Date.now() > parsed.expiresAt) {
-      localStorage.removeItem(STAFF_SESSION_KEY);
+      sessionStorage.removeItem(STAFF_SESSION_KEY);
       return { session: null, expired: true };
     }
     return { session: parsed, expired: false };
@@ -132,7 +138,12 @@ export function readStoredStaffSession(): {
 
 export function persistStaffSession(session: StaffSession): void {
   try {
-    localStorage.setItem(STAFF_SESSION_KEY, JSON.stringify(session));
+    localStorage.removeItem(STAFF_SESSION_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+  try {
+    sessionStorage.setItem(STAFF_SESSION_KEY, JSON.stringify(session));
   } catch {
     // Ignore storage errors
   }
@@ -141,6 +152,11 @@ export function persistStaffSession(session: StaffSession): void {
 export function clearStaffSessionStorage(): void {
   try {
     localStorage.removeItem(STAFF_SESSION_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+  try {
+    sessionStorage.removeItem(STAFF_SESSION_KEY);
   } catch {
     // Ignore storage errors
   }

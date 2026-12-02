@@ -1,8 +1,13 @@
 import {
   AlertCircle,
+  AlertTriangle,
   Building2,
+  CloudLightning,
+  Flame,
+  HeartPulse,
   Home,
   Landmark,
+  LifeBuoy,
   TrafficCone,
   TreePine,
   Waves,
@@ -42,6 +47,22 @@ export function getRecoveryCategoryLabel(
       return t.recovery.catInfrastructure;
     case 'shelter':
       return t.recovery.catShelter;
+    case 'trapped_rescue':
+      return 'Trapped Person / Rescue';
+    case 'road_blocked':
+      return 'Fallen Tree / Blocked Road';
+    case 'electric_hazard':
+      return 'Fallen Electric Pole';
+    case 'fire_hazard':
+      return 'Fire / Gas Hazard';
+    case 'medical_emergency':
+      return 'Medical Emergency';
+    case 'flood_water':
+      return 'Flood';
+    case 'lightning_storm':
+      return 'Lightning / Storm';
+    case 'other_urgent':
+      return 'Other Emergency';
     case 'other':
       return t.recovery.catOther;
   }
@@ -52,8 +73,10 @@ export function getRecoveryCategoryIcon(category: RecoveryCategory) {
     case 'tree':
       return TreePine;
     case 'electric_pole':
+    case 'electric_hazard':
       return Zap;
     case 'road':
+    case 'road_blocked':
       return TrafficCone;
     case 'building':
     case 'house_shelter':
@@ -63,12 +86,23 @@ export function getRecoveryCategoryIcon(category: RecoveryCategory) {
     case 'livestock_poultry':
       return AlertCircle;
     case 'flooding':
+    case 'flood_water':
       return Waves;
     case 'infrastructure':
       return Landmark;
     case 'shelter':
       return Building2;
-    case 'other':
+    case 'trapped_rescue':
+      return LifeBuoy;
+    case 'fire_hazard':
+      return Flame;
+    case 'medical_emergency':
+      return HeartPulse;
+    case 'lightning_storm':
+      return CloudLightning;
+    case 'other_urgent':
+      return AlertTriangle;
+    default:
       return AlertCircle;
   }
 }
@@ -91,6 +125,8 @@ export function getRecoveryCategoryMarkerClass(category: RecoveryCategory): stri
     case 'infrastructure':
     case 'other':
       return 'bg-navy-900 text-white border-white';
+    default:
+      return 'bg-amber-600 text-white border-white';
   }
 }
 

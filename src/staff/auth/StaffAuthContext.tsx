@@ -25,7 +25,7 @@ interface StaffAuthContextValue {
     rememberStaffId: boolean
   ) => Promise<StaffLoginResult>;
   loginWithPrototypeRole: (role: StaffRole) => Promise<StaffLoginResult>;
-  logoutStaff: () => void;
+  logoutStaff: () => Promise<void>;
   canAccessRoute: (route: StaffRoutePath) => boolean;
 }
 
@@ -33,7 +33,8 @@ const StaffAuthContext = createContext<StaffAuthContextValue | undefined>(undefi
 
 export function StaffAuthProvider({ children }: { children: React.ReactNode }) {
   const initial = useMemo(() => readStoredStaffSession(), []);
-  const [session, setSession] = useState<StaffSession | null>(initial.session);
+  // Never expose an authenticated session before /api/staff/auth/me confirms the cookie.
+  const [session, setSession] = useState<StaffSession | null>(null);
   const [checkingSession, setCheckingSession] = useState<boolean>(
     () => Boolean(initial.session)
   );
@@ -49,6 +50,36 @@ export function StaffAuthProvider({ children }: { children: React.ReactNode }) {
     };
     window.addEventListener('odc:staff-session-expired', onSessionExpired);
     return () => window.removeEventListener('odc:staff-session-expired', onSessionExpired);
+  }, []);
+
+  useEffect(() => {
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (!event.persisted) return;
+      const stored = readStoredStaffSession();
+      if (!stored.session) {
+        clearStaffSessionStorage();
+        setSession(null);
+        setCheckingSession(false);
+        return;
+      }
+      setCheckingSession(true);
+      void verifyStaffBackendSession()
+        .then((verified) => {
+          if (verified) {
+            persistStaffSession(verified);
+            setSession(verified);
+          } else {
+            clearStaffSessionStorage();
+            setSession(null);
+            setSessionExpiredNotice(true);
+          }
+        })
+        .finally(() => {
+          setCheckingSession(false);
+        });
+    };
+    window.addEventListener('pageshow', onPageShow);
+    return () => window.removeEventListener('pageshow', onPageShow);
   }, []);
 
   useEffect(() => {
@@ -104,11 +135,11 @@ export function StaffAuthProvider({ children }: { children: React.ReactNode }) {
     return result;
   };
 
-  const logoutStaff = () => {
+  const logoutStaff = async (): Promise<void> => {
     clearStaffSessionStorage();
     setSession(null);
     setSessionExpiredNotice(false);
-    void logoutStaffBackend();
+    await logoutStaffBackend();
   };
 
   const canAccessRoute = (route: StaffRoutePath): boolean => {

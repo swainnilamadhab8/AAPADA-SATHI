@@ -82,9 +82,9 @@ export function StaffHeader({
     year: 'numeric',
   });
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
     setMenuOpen(false);
-    logoutStaff();
+    await logoutStaff();
     navigate('/demo-staff/login', { replace: true });
   };
 

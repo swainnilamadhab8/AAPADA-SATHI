@@ -1510,7 +1510,7 @@ export function formatBackendCategory(category: string): string {
     case 'road':
       return 'Fallen Tree / Blocked Road';
     case 'lightning_storm':
-      return 'Lightning';
+      return 'Lightning / Storm';
     case 'other_urgent':
       return 'Other Emergency';
     case 'damage':

@@ -47,6 +47,14 @@ export function ConversationFormAssistant({
     flooding: { en: 'Water / Flood Damage', or: 'ଜଳ / ବନ୍ୟା କ୍ଷତି' },
     infrastructure: { en: 'Public Infrastructure', or: 'ସର୍ବସାଧାରଣ ଭିତ୍ତିଭୂମି' },
     shelter: { en: 'Shelter Issue', or: 'ଆଶ୍ରୟସ୍ଥଳୀ ସମସ୍ୟା' },
+    trapped_rescue: { en: 'Trapped Person / Rescue', or: 'ଫସିଥିବା ବ୍ୟକ୍ତି / ଉଦ୍ଧାର' },
+    road_blocked: { en: 'Fallen Tree / Blocked Road', or: 'ପଡ଼ିଥିବା ଗଛ / ଅବରୋଧ ରାସ୍ତା' },
+    electric_hazard: { en: 'Fallen Electric Pole', or: 'ପଡ଼ିଥିବା ବିଦ୍ୟୁତ୍ ଖୁଣ୍ଟ' },
+    fire_hazard: { en: 'Fire / Gas Hazard', or: 'ଅଗ୍ନି / ଗ୍ୟାସ୍ ବିପଦ' },
+    medical_emergency: { en: 'Medical Emergency', or: 'ଚିକିତ୍ସା ଜରୁରୀକାଳୀନ' },
+    flood_water: { en: 'Flood', or: 'ବନ୍ୟା' },
+    lightning_storm: { en: 'Lightning / Storm', or: 'ବଜ୍ରପାତ / ଝଡ଼' },
+    other_urgent: { en: 'Other Emergency', or: 'ଅନ୍ୟାନ୍ୟ ଜରୁରୀକାଳୀନ' },
     other: { en: 'Other Damage', or: 'ଅନ୍ୟାନ୍ୟ କ୍ଷତି' },
   };
 

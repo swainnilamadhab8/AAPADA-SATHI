@@ -63,16 +63,17 @@ export function ReportsMonitoring() {
         { value: 'legacy_review', label: 'Legacy / Needs Manual Review' },
       ];
     }
-    const set = new Set<string>();
-    for (const r of reports) {
-      const cat = r.emergencyType || r.damageCategory || r.category;
-      if (cat) set.add(String(cat));
-    }
-    return Array.from(set).map((cat) => ({
-      value: cat,
-      label: formatBackendCategory(cat),
-    }));
-  }, [isGuestOfficer, reports]);
+    return [
+      { value: 'trapped_rescue', label: 'Trapped Person / Rescue' },
+      { value: 'road_blocked', label: 'Fallen Tree / Blocked Road' },
+      { value: 'electric_hazard', label: 'Fallen Electric Pole' },
+      { value: 'fire_hazard', label: 'Fire / Gas Hazard' },
+      { value: 'medical_emergency', label: 'Medical Emergency' },
+      { value: 'flood_water', label: 'Flood' },
+      { value: 'lightning_storm', label: 'Lightning / Storm' },
+      { value: 'other_urgent', label: 'Other Emergency' },
+    ];
+  }, [isGuestOfficer]);
 
   const filteredReports = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();

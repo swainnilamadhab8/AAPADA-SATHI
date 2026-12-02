@@ -11,7 +11,15 @@ export type RecoveryCategory =
   | 'flooding'
   | 'infrastructure'
   | 'shelter'
-  | 'other';
+  | 'other'
+  | 'trapped_rescue'
+  | 'road_blocked'
+  | 'electric_hazard'
+  | 'fire_hazard'
+  | 'medical_emergency'
+  | 'flood_water'
+  | 'lightning_storm'
+  | 'other_urgent';
 
 export type RecoveryStatus =
   | 'submitted'

@@ -83,8 +83,8 @@ export function BackendErrorCard({
         {status === 401 && (
           <button
             type="button"
-            onClick={() => {
-              logoutStaff();
+            onClick={async () => {
+              await logoutStaff();
               navigate('/demo-staff/login', { replace: true });
             }}
             className="px-3.5 py-2 rounded-lg border border-red-300 bg-white hover:bg-red-50 text-xs font-semibold text-red-800"

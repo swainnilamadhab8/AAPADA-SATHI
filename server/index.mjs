@@ -163,6 +163,96 @@ function recordNotification(db, entry) {
   }
 }
 
+function resolveEmergencyType(report) {
+  const raw = String(report?.emergencyType || '').trim().toLowerCase();
+  const aliasMap = {
+    trapped_rescue: 'trapped_rescue',
+    road_blocked: 'road_blocked',
+    tree: 'road_blocked',
+    road: 'road_blocked',
+    electric_hazard: 'electric_hazard',
+    electric_pole: 'electric_hazard',
+    fire_hazard: 'fire_hazard',
+    medical_emergency: 'medical_emergency',
+    flood_water: 'flood_water',
+    flooding: 'flood_water',
+    lightning_storm: 'lightning_storm',
+    lightning: 'lightning_storm',
+    other_urgent: 'other_urgent',
+  };
+  if (raw && aliasMap[raw]) return aliasMap[raw];
+  if (raw) return raw;
+  const cat = String(report?.category || '').trim().toLowerCase();
+  if (cat !== 'emergency') return null;
+  const title = String(report?.title || '').toLowerCase();
+  if (title.includes('trapped')) return 'trapped_rescue';
+  if (title.includes('electric')) return 'electric_hazard';
+  if (title.includes('flood')) return 'flood_water';
+  if (title.includes('fire')) return 'fire_hazard';
+  if (title.includes('medical')) return 'medical_emergency';
+  if (title.includes('road') || title.includes('tree')) return 'road_blocked';
+  if (title.includes('lightning') || title.includes('storm')) return 'lightning_storm';
+  return 'other_urgent';
+}
+
+function syncVerifiedHazardToRecoveryReports(db, report) {
+  if (!report || getReportSubmissionChannel(report) !== 'guest') {
+    return;
+  }
+  if (typeof report.latitude !== 'number' || typeof report.longitude !== 'number') {
+    return;
+  }
+  const status = String(report.status || '').toLowerCase();
+  if (!['verified', 'in_progress', 'resolved'].includes(status)) {
+    return;
+  }
+  db.recoveryReports = db.recoveryReports || [];
+  const emgType = resolveEmergencyType(report) || 'other_urgent';
+  const catMap = {
+    road_blocked: 'road',
+    electric_hazard: 'electric_pole',
+    flood_water: 'flooding',
+    trapped_rescue: 'other',
+    fire_hazard: 'other',
+    medical_emergency: 'other',
+    lightning_storm: 'other',
+    other_urgent: 'other',
+  };
+  const recoveryStatus = status === 'in_progress' ? 'under_review' : status;
+  const verificationTier =
+    status === 'resolved' ? 'resolved_confirmed' : status === 'verified' ? 'platform_verified' : 'under_verification';
+  const recId = `staff-hazard-${report.id}`;
+  const entry = {
+    id: recId,
+    referenceId: report.referenceId,
+    category: catMap[emgType] || 'other',
+    title: report.title,
+    shortDescription: report.description || 'Verified hazard update from Staff Operations.',
+    locality: report.locationLabel || 'Odisha',
+    latitude: report.latitude,
+    longitude: report.longitude,
+    submittedAt: report.submittedAt,
+    updatedAt: report.updatedAt || new Date().toISOString(),
+    status: recoveryStatus,
+    verificationTier,
+    assignedDepartment: report.assignedDepartment || 'District Emergency Operations Centre (DEOC)',
+    publicEvidenceAllowed: false,
+    timeline: (report.timeline || []).slice(-5).map((t) => ({
+      status: t.status === 'in_progress' ? 'under_review' : t.status,
+      timestamp: t.timestamp,
+      note: t.explanation,
+    })),
+  };
+  const idx = db.recoveryReports.findIndex(
+    (item) => item.id === recId || item.referenceId === report.referenceId
+  );
+  if (idx >= 0) {
+    db.recoveryReports[idx] = { ...db.recoveryReports[idx], ...entry };
+  } else {
+    db.recoveryReports.unshift(entry);
+  }
+}
+
 function buildStaffReportSummary(r, clusterMap) {
   const cluster = clusterMap.get(r.id) || null;
   const priorityInfo = getEffectivePriority(r, cluster ? cluster.reportCount : 1);
@@ -193,7 +283,7 @@ function buildStaffReportSummary(r, clusterMap) {
     nextRequiredAction: deriveNextRequiredAction(r, ownershipStatus),
     guestContactAvailable: hasGuestContact(r),
     category: r.category,
-    emergencyType: r.emergencyType || null,
+    emergencyType: resolveEmergencyType(r),
     damageCategory: r.damageCategory,
     title: r.title,
     description: r.description,
@@ -1941,6 +2031,7 @@ const server = http.createServer(async (req, res) => {
         approvedBy: staffSessionUser.name,
         deliveryStatus: 'recorded_status_update',
       });
+      syncVerifiedHazardToRecoveryReports(db, report);
       syncAndPersistClusters(db);
       saveDb(db);
       return sendJson(req, res, 200, { ok: true, id: report.id, status: report.status });
@@ -3144,6 +3235,7 @@ const server = http.createServer(async (req, res) => {
       const sanitized = sanitizeReportForStaffRole(report, staffSessionUser.role);
       return sendJson(req, res, 200, {
         ...sanitized,
+        emergencyType: resolveEmergencyType(report),
         submissionChannel: getReportSubmissionChannel(report),
         legacyMisclassified: isLegacyMisclassifiedPersonalReport(report),
         personalLossDetails:
