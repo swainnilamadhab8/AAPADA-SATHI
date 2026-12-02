@@ -5,6 +5,10 @@ export type StaffRoutePath =
   | '/demo-staff/priority-queue'
   | '/demo-staff/reports'
   | '/demo-staff/reports/:id'
+  | '/demo-staff/hazard-map'
+  | '/demo-staff/notifications'
+  | '/demo-staff/missing-persons'
+  | '/demo-staff/history'
   | '/demo-staff/relief-applications'
   | '/demo-staff/login';
 

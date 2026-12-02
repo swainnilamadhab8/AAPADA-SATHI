@@ -1,68 +1,77 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Flame, Layers, MapPin } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  MapPin,
+  Minus,
+  Plus,
+  RefreshCw,
+  ShieldCheck,
+  WifiOff,
+} from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { BackendErrorCard, BackendLoadingCard } from '../components/BackendStateView';
-import { PRIORITY_META, PriorityBadge } from '../components/PriorityBadge';
+import { PriorityBadge } from '../components/PriorityBadge';
 import { StaffLayout } from '../layouts/StaffLayout';
 import {
   fetchStaffHotspots,
   formatBackendCategory,
+  formatBackendStatus,
   isReportClosed,
+  updateHazardMapStatus,
+  type BackendStaffReportSummary,
   type StaffHotspotData,
 } from '../services/staffBackendService';
-import type { StaffPriorityLevel } from '../types/staff';
 
-const MIN_LAT = 17.75;
-const MAX_LAT = 22.6;
-const MIN_LNG = 81.35;
-const MAX_LNG = 87.55;
+const TILE_SIZE = 256;
+const MIN_ZOOM = 8;
+const MAX_ZOOM = 15;
 
-function projectOdisha(lat: number, lng: number) {
-  const x = ((lng - MIN_LNG) / (MAX_LNG - MIN_LNG)) * 90 + 5;
-  const y = (1 - (lat - MIN_LAT) / (MAX_LAT - MIN_LAT)) * 84 + 8;
+function latLonToWorldPx(lat: number, lon: number, zoom: number) {
+  const scale = TILE_SIZE * Math.pow(2, zoom);
+  const clampedLat = Math.max(-85.0511, Math.min(85.0511, lat));
+  const sinLat = Math.sin((clampedLat * Math.PI) / 180);
   return {
-    x: Math.max(4, Math.min(96, x)),
-    y: Math.max(6, Math.min(94, y)),
+    x: ((lon + 180) / 360) * scale,
+    y: (0.5 - Math.log((1 + sinLat) / (1 - sinLat)) / (4 * Math.PI)) * scale,
   };
 }
 
-const PIN_COLOR: Record<StaffPriorityLevel, string> = {
-  critical: '#dc2626',
-  high: '#f97316',
-  medium: '#eab308',
-  normal: '#16a34a',
-};
-
-interface MapMarkerItem {
-  kind: 'cluster' | 'report';
-  id: string;
-  title: string;
-  locationLabel: string;
-  district?: string | null;
-  category: string;
-  damageCategory?: string | null;
-  priority: StaffPriorityLevel;
-  reportCount: number;
-  pendingCount: number;
-  latestAt: string;
-  latitude: number;
-  longitude: number;
-  summary: string;
-  detailRoute: string;
+function worldPxToLatLon(wx: number, wy: number, zoom: number) {
+  const scale = TILE_SIZE * Math.pow(2, zoom);
+  const lon = (wx / scale) * 360 - 180;
+  const n = Math.PI - (2 * Math.PI * wy) / scale;
+  const lat = (180 / Math.PI) * Math.atan(0.5 * (Math.exp(n) - Math.exp(-n)));
+  return { lat, lon };
 }
 
 export function IncidentMapPage() {
   const navigate = useNavigate();
+  const containerRef = useRef<HTMLDivElement>(null);
+  const [viewport, setViewport] = useState({ width: 720, height: 460 });
+  const [center, setCenter] = useState({ lat: 20.15, lon: 85.85 });
+  const [zoom, setZoom] = useState(9);
+  const [tileErrors, setTileErrors] = useState(0);
+  const [isOffline, setIsOffline] = useState(
+    typeof navigator !== 'undefined' ? !navigator.onLine : false
+  );
+
   const [hotspotData, setHotspotData] = useState<StaffHotspotData | null>(null);
-  const [priorityFilter, setPriorityFilter] = useState<'all' | StaffPriorityLevel>('all');
-  const [scopeFilter, setScopeFilter] = useState<
-    'all' | 'unresolved' | 'recent' | 'clustered' | 'individual'
-  >('all');
-  const [categoryFilter, setCategoryFilter] = useState<string>('all');
-  const [districtFilter, setDistrictFilter] = useState<string>('all');
-  const [selected, setSelected] = useState<MapMarkerItem | null>(null);
+  const [verificationFilter, setVerificationFilter] = useState<
+    'active' | 'verified' | 'pending' | 'resolved'
+  >('active');
+  const [selected, setSelected] = useState<BackendStaffReportSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [errorState, setErrorState] = useState<{ status: number; error: string } | null>(null);
+  const [statusBusy, setStatusBusy] = useState(false);
+  const [statusMsg, setStatusMsg] = useState<string | null>(null);
+
+  const dragRef = useRef<{
+    startX: number;
+    startY: number;
+    startWorldX: number;
+    startWorldY: number;
+  } | null>(null);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -80,184 +89,153 @@ export function IncidentMapPage() {
     void loadData();
   }, [loadData]);
 
-  const allMarkers = useMemo<MapMarkerItem[]>(() => {
-    if (!hotspotData) return [];
-    const clusteredReportIds = new Set<string>();
-    const items: MapMarkerItem[] = [];
+  useEffect(() => {
+    const updateSize = () => {
+      if (!containerRef.current) return;
+      const rect = containerRef.current.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        setViewport({ width: rect.width, height: rect.height });
+      }
+    };
+    updateSize();
+    window.addEventListener('resize', updateSize);
+    return () => window.removeEventListener('resize', updateSize);
+  }, []);
 
-    for (const cl of hotspotData.clusters) {
-      for (const rid of cl.reportIds) clusteredReportIds.add(rid);
-      if (typeof cl.latitude === 'number' && typeof cl.longitude === 'number') {
-        items.push({
-          kind: 'cluster',
-          id: cl.clusterId,
-          title: cl.title,
-          locationLabel: cl.locationLabel,
-          district: cl.district,
-          category: cl.category,
-          damageCategory: cl.damageCategory,
-          priority: cl.highestPriority,
-          reportCount: cl.reportCount,
-          pendingCount: cl.pendingCount ?? 0,
-          latestAt: cl.latestSubmittedAt,
-          latitude: cl.latitude,
-          longitude: cl.longitude,
-          summary: cl.summary,
-          detailRoute: `/demo-staff/clusters/${encodeURIComponent(cl.clusterId)}`,
+  useEffect(() => {
+    const onOnline = () => {
+      setIsOffline(false);
+      setTileErrors(0);
+    };
+    const onOffline = () => setIsOffline(true);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, []);
+
+  const mappableReports = useMemo(() => {
+    if (!hotspotData) return [];
+    return hotspotData.mappableReports.filter((r) => {
+      const closed = isReportClosed(r.status);
+      const isVerified = r.status === 'verified' || r.status === 'in_progress';
+      if (verificationFilter === 'active') return !closed;
+      if (verificationFilter === 'verified') return isVerified;
+      if (verificationFilter === 'pending') return !closed && !isVerified;
+      return r.status === 'resolved';
+    });
+  }, [hotspotData, verificationFilter]);
+
+  const centerWorld = latLonToWorldPx(center.lat, center.lon, zoom);
+  const project = (lat: number, lon: number) => {
+    const pt = latLonToWorldPx(lat, lon, zoom);
+    return {
+      x: viewport.width / 2 + (pt.x - centerWorld.x),
+      y: viewport.height / 2 + (pt.y - centerWorld.y),
+    };
+  };
+
+  const tiles = useMemo(() => {
+    const maxTile = Math.pow(2, zoom);
+    const minWorldX = centerWorld.x - viewport.width / 2;
+    const minWorldY = centerWorld.y - viewport.height / 2;
+    const maxWorldX = centerWorld.x + viewport.width / 2;
+    const maxWorldY = centerWorld.y + viewport.height / 2;
+
+    const startTileX = Math.floor(minWorldX / TILE_SIZE);
+    const endTileX = Math.floor(maxWorldX / TILE_SIZE);
+    const startTileY = Math.max(0, Math.floor(minWorldY / TILE_SIZE));
+    const endTileY = Math.min(maxTile - 1, Math.floor(maxWorldY / TILE_SIZE));
+
+    const list: { key: string; left: number; top: number; url: string }[] = [];
+    for (let tx = startTileX; tx <= endTileX; tx++) {
+      const wrappedX = ((tx % maxTile) + maxTile) % maxTile;
+      for (let ty = startTileY; ty <= endTileY; ty++) {
+        list.push({
+          key: `${zoom}-${tx}-${ty}`,
+          left: tx * TILE_SIZE - minWorldX,
+          top: ty * TILE_SIZE - minWorldY,
+          url: `https://tile.openstreetmap.org/${zoom}/${wrappedX}/${ty}.png`,
         });
       }
     }
+    return list;
+  }, [centerWorld.x, centerWorld.y, viewport.height, viewport.width, zoom]);
 
-    for (const r of hotspotData.mappableReports) {
-      if (clusteredReportIds.has(r.id)) continue;
-      items.push({
-        kind: 'report',
-        id: r.id,
-        title: r.title,
-        locationLabel: r.locationLabel || 'Odisha',
-        district: r.district,
-        category: r.category,
-        damageCategory: r.damageCategory,
-        priority: r.effectivePriority || 'normal',
-        reportCount: 1,
-        pendingCount: isReportClosed(r.status) ? 0 : 1,
-        latestAt: r.submittedAt,
-        latitude: r.latitude as number,
-        longitude: r.longitude as number,
-        summary: r.aiPriority?.reason || r.aiPriority?.explanation || r.description || '',
-        detailRoute: `/demo-staff/reports/${encodeURIComponent(r.id)}`,
-      });
+  const showOfflineFallback = isOffline || tileErrors >= 4;
+
+  const handleStatusUpdate = async (
+    reportId: string,
+    nextStatus: 'verified' | 'in_progress' | 'resolved' | 'rejected'
+  ) => {
+    setStatusBusy(true);
+    setStatusMsg(null);
+    const res = await updateHazardMapStatus(
+      reportId,
+      nextStatus,
+      `Hazard map status updated to ${nextStatus}`
+    );
+    setStatusBusy(false);
+    if (!res.ok) {
+      setStatusMsg(res.error);
+      return;
     }
-
-    return items;
-  }, [hotspotData]);
-
-  const districts = useMemo(() => {
-    const set = new Set<string>();
-    for (const m of allMarkers) {
-      if (m.district) set.add(m.district);
-    }
-    return Array.from(set).sort();
-  }, [allMarkers]);
-
-  const filteredMarkers = useMemo(() => {
-    const nowMs = Date.now();
-    return allMarkers.filter((m) => {
-      if (priorityFilter !== 'all' && m.priority !== priorityFilter) return false;
-      if (scopeFilter === 'unresolved' && m.pendingCount === 0) return false;
-      if (scopeFilter === 'clustered' && m.kind !== 'cluster') return false;
-      if (scopeFilter === 'individual' && m.kind !== 'report') return false;
-      if (
-        scopeFilter === 'recent' &&
-        nowMs - new Date(m.latestAt).getTime() > 24 * 60 * 60 * 1000
-      ) {
-        return false;
-      }
-      if (categoryFilter !== 'all' && m.category !== categoryFilter) return false;
-      if (districtFilter !== 'all' && m.district !== districtFilter) return false;
-      return true;
-    });
-  }, [allMarkers, categoryFilter, districtFilter, priorityFilter, scopeFilter]);
-
-  useEffect(() => {
-    if (
-      filteredMarkers.length > 0 &&
-      (!selected || !filteredMarkers.some((m) => m.id === selected.id))
-    ) {
-      setSelected(filteredMarkers[0]);
-    }
-  }, [filteredMarkers, selected]);
+    setStatusMsg(`Updated hazard status to ${formatBackendStatus(nextStatus)}.`);
+    await loadData();
+    setSelected((prev) => (prev && prev.id === reportId ? { ...prev, status: nextStatus } : prev));
+  };
 
   return (
-    <StaffLayout pageTitle="Disaster Hotspot Map" breadcrumb="Incident Map">
+    <StaffLayout pageTitle="Hazard Map" breadcrumb="Hazard Map">
       <section className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h1 className="text-xl sm:text-2xl font-extrabold text-slate-900">
-              Disaster Hotspot &amp; Incident Map
+              Public Hazard &amp; Emergency Map
             </h1>
-            <p className="text-xs font-bold text-amber-800 mt-0.5">
-              Citizen Report Hotspots — based on submitted reports, not confirmed disaster severity.
+            <p className="text-sm text-slate-600">
+              Displays actual report coordinates when available. Pending reports are visibly marked
+              as unverified until confirmed by Staff 1.
             </p>
           </div>
-          <span className="rounded-full bg-blue-50 border border-blue-200 px-3 py-1 text-xs font-bold text-blue-900">
-            {filteredMarkers.length} markers on map
-          </span>
+          <button
+            type="button"
+            onClick={() => void loadData()}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+          >
+            <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+            Refresh Map
+          </button>
         </div>
 
-        {/* Priority & Scope Filters */}
-        <div className="flex flex-wrap items-center gap-2">
-          {(['all', 'critical', 'high', 'medium', 'normal'] as const).map((lvl) => (
-            <button
-              key={lvl}
-              type="button"
-              onClick={() => setPriorityFilter(lvl)}
-              className={`rounded-xl px-3 py-1.5 text-xs font-bold border ${
-                priorityFilter === lvl
-                  ? 'bg-blue-700 text-white border-blue-700'
-                  : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
-              }`}
-            >
-              {lvl === 'all' ? 'All Incidents' : PRIORITY_META[lvl].label}
-            </button>
-          ))}
-
+        <div className="flex flex-wrap items-center gap-2 pt-1">
           {(
             [
-              { id: 'all', label: 'All Types' },
-              { id: 'unresolved', label: 'Unresolved' },
-              { id: 'recent', label: 'Recently Reported (24h)' },
-              { id: 'clustered', label: 'Clustered Incidents' },
-              { id: 'individual', label: 'Individual Reports' },
+              { id: 'active', label: 'Active (Verified + Pending)' },
+              { id: 'verified', label: 'Verified Hazards Only' },
+              { id: 'pending', label: 'Pending / Unverified Only' },
+              { id: 'resolved', label: 'Resolved Hazards' },
             ] as const
-          ).map((s) => (
+          ).map((tab) => (
             <button
-              key={s.id}
+              key={tab.id}
               type="button"
-              onClick={() => setScopeFilter(s.id)}
-              className={`rounded-xl px-3 py-1.5 text-xs font-semibold border ${
-                scopeFilter === s.id
-                  ? 'bg-indigo-700 text-white border-indigo-700'
-                  : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+              onClick={() => setVerificationFilter(tab.id)}
+              className={`rounded-full px-3.5 py-1.5 text-xs font-bold border transition-colors ${
+                verificationFilter === tab.id
+                  ? 'bg-blue-700 text-white border-blue-700'
+                  : 'bg-white text-slate-700 border-slate-300 hover:border-blue-400'
               }`}
             >
-              {s.label}
+              {tab.label}
             </button>
           ))}
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <select
-            aria-label="Filter by damage category"
-            value={categoryFilter}
-            onChange={(e) => setCategoryFilter(e.target.value)}
-            className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800"
-          >
-            <option value="all">All Categories</option>
-            <option value="emergency">Emergency</option>
-            <option value="damage">Damage Report</option>
-            <option value="shelter_complaint">Shelter Complaint</option>
-          </select>
-
-          {districts.length > 0 && (
-            <select
-              aria-label="Filter by district"
-              value={districtFilter}
-              onChange={(e) => setDistrictFilter(e.target.value)}
-              className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800"
-            >
-              <option value="all">All Districts</option>
-              {districts.map((d) => (
-                <option key={d} value={d}>
-                  {d}
-                </option>
-              ))}
-            </select>
-          )}
         </div>
       </section>
 
-      {loading && <BackendLoadingCard message="Loading disaster hotspot map..." />}
+      {loading && <BackendLoadingCard message="Loading hazard coordinates..." />}
 
       {!loading && errorState && (
         <BackendErrorCard
@@ -267,192 +245,241 @@ export function IncidentMapPage() {
         />
       )}
 
-      {!loading && !errorState && hotspotData && (
-        <>
-          {/* Hotspot Analysis Strip (Real Data) */}
-          <section className="grid grid-cols-1 md:grid-cols-3 gap-3">
-            <div className="rounded-2xl border border-slate-200 bg-white p-4 space-y-2">
-              <p className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
-                <Flame className="h-4 w-4 text-orange-600" aria-hidden="true" />
-                High Concentration Areas
-              </p>
-              {hotspotData.areas.length === 0 ? (
-                <p className="text-xs text-slate-500">No area data yet.</p>
-              ) : (
-                <ul className="space-y-1 text-xs">
-                  {hotspotData.areas.slice(0, 3).map((a) => (
-                    <li key={a.area} className="flex justify-between gap-2 text-slate-800">
-                      <span className="font-semibold truncate">{a.area}</span>
-                      <span className="text-slate-600 shrink-0">
-                        {a.totalReports} reports ({a.unresolvedCount} open)
-                      </span>
-                    </li>
+      {!loading && !errorState && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+          {/* Interactive Map Canvas */}
+          <div className="lg:col-span-8 space-y-3">
+            <div
+              ref={containerRef}
+              onPointerDown={(e) => {
+                if ((e.target as HTMLElement).closest('button')) return;
+                dragRef.current = {
+                  startX: e.clientX,
+                  startY: e.clientY,
+                  startWorldX: centerWorld.x,
+                  startWorldY: centerWorld.y,
+                };
+              }}
+              onPointerMove={(e) => {
+                if (!dragRef.current) return;
+                const dx = e.clientX - dragRef.current.startX;
+                const dy = e.clientY - dragRef.current.startY;
+                setCenter(
+                  worldPxToLatLon(
+                    dragRef.current.startWorldX - dx,
+                    dragRef.current.startWorldY - dy,
+                    zoom
+                  )
+                );
+              }}
+              onPointerUp={() => {
+                dragRef.current = null;
+              }}
+              onPointerLeave={() => {
+                dragRef.current = null;
+              }}
+              className="relative h-[440px] w-full rounded-2xl border border-slate-200 bg-[#DCEAF7] overflow-hidden select-none touch-none cursor-grab active:cursor-grabbing"
+            >
+              {!showOfflineFallback ? (
+                <div className="absolute inset-0 pointer-events-none" aria-hidden="true">
+                  {tiles.map((tile) => (
+                    <img
+                      key={tile.key}
+                      src={tile.url}
+                      alt=""
+                      draggable={false}
+                      onError={() => setTileErrors((c) => c + 1)}
+                      style={{
+                        position: 'absolute',
+                        left: `${tile.left}px`,
+                        top: `${tile.top}px`,
+                        width: `${TILE_SIZE}px`,
+                        height: `${TILE_SIZE}px`,
+                      }}
+                    />
                   ))}
-                </ul>
-              )}
-            </div>
-
-            <div className="rounded-2xl border border-slate-200 bg-white p-4 space-y-2">
-              <p className="text-xs font-bold text-slate-700">Frequent Damage Categories</p>
-              {hotspotData.topCategories.length === 0 ? (
-                <p className="text-xs text-slate-500">No categories yet.</p>
+                </div>
               ) : (
-                <ul className="space-y-1 text-xs">
-                  {hotspotData.topCategories.slice(0, 3).map((c) => (
-                    <li key={c.category} className="flex justify-between gap-2 text-slate-800">
-                      <span className="font-semibold capitalize">{c.category}</span>
-                      <span className="text-slate-600">{c.count}</span>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-
-            <div className="rounded-2xl border border-slate-200 bg-white p-4 space-y-2">
-              <p className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
-                <Layers className="h-4 w-4 text-indigo-600" aria-hidden="true" />
-                Active Incident Clusters
-              </p>
-              {hotspotData.increasingClusters.length === 0 ? (
-                <p className="text-xs text-slate-500">No multi-report clusters active.</p>
-              ) : (
-                <ul className="space-y-1 text-xs">
-                  {hotspotData.increasingClusters.slice(0, 3).map((cl) => (
-                    <li key={cl.clusterId} className="flex justify-between gap-2 text-slate-800">
-                      <span className="font-semibold truncate">{cl.locationLabel}</span>
-                      <span className="text-indigo-800 font-bold shrink-0">
-                        {cl.reportCount} reports
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          </section>
-
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-            <div className="lg:col-span-8 rounded-2xl border border-slate-200 bg-white p-4 space-y-3">
-              <div className="relative w-full h-80 sm:h-96 rounded-xl bg-gradient-to-br from-sky-50 via-blue-50/50 to-emerald-50/40 border border-slate-200 overflow-hidden">
-                <svg
-                  viewBox="0 0 100 100"
-                  className="w-full h-full"
-                  role="img"
-                  aria-label="Odisha citizen report concentration map"
-                >
-                  <defs>
-                    <pattern id="odisha-grid" width="10" height="10" patternUnits="userSpaceOnUse">
-                      <path d="M 10 0 L 0 0 0 10" fill="none" stroke="#cbd5e1" strokeWidth="0.25" />
-                    </pattern>
-                  </defs>
-                  <rect width="100" height="100" fill="url(#odisha-grid)" />
-                  <text x="5" y="96" fontSize="2.6" fill="#64748b" fontWeight="600">
-                    Citizen Report Concentration (17.75°N–22.60°N, 81.35°E–87.55°E)
-                  </text>
-
-                  {filteredMarkers.map((m) => {
-                    const pt = projectOdisha(m.latitude, m.longitude);
-                    const isSelected = selected?.id === m.id;
-                    return (
-                      <g
-                        key={m.id}
-                        onClick={() => setSelected(m)}
-                        className="cursor-pointer"
-                      >
-                        {m.reportCount > 1 && (
-                          <circle
-                            cx={pt.x}
-                            cy={pt.y}
-                            r={Math.min(9, 4 + m.reportCount * 0.7)}
-                            fill={PIN_COLOR[m.priority]}
-                            fillOpacity="0.18"
-                          />
-                        )}
-                        <circle
-                          cx={pt.x}
-                          cy={pt.y}
-                          r={isSelected ? 3.3 : m.kind === 'cluster' ? 2.8 : 2.1}
-                          fill={PIN_COLOR[m.priority]}
-                          stroke="#ffffff"
-                          strokeWidth={isSelected ? 0.9 : 0.6}
-                        />
-                        {m.reportCount > 1 && (
-                          <text
-                            x={pt.x + 2.8}
-                            y={pt.y - 1.6}
-                            fontSize="2.7"
-                            fill="#0f172a"
-                            fontWeight="800"
-                          >
-                            {m.reportCount}
-                          </text>
-                        )}
-                      </g>
-                    );
-                  })}
-                </svg>
-
-                {filteredMarkers.length === 0 && (
-                  <div className="absolute inset-0 flex items-center justify-center bg-white/75 p-4 text-center">
-                    <p className="text-sm font-semibold text-slate-700">
-                      No mapped reports with valid coordinates match this filter. Reports without GPS remain in the Priority Queue.
-                    </p>
+                <div className="absolute inset-0 bg-[#EBF3FA] flex items-center justify-center pointer-events-none">
+                  <div className="rounded-xl bg-slate-800/90 text-white px-3 py-1.5 text-xs font-semibold inline-flex items-center gap-1.5">
+                    <WifiOff className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Offline Fallback — Map tiles unavailable</span>
                   </div>
-                )}
-              </div>
-
-              <div className="flex flex-wrap items-center gap-4 text-xs font-semibold text-slate-700 pt-1">
-                {(['critical', 'high', 'medium', 'normal'] as StaffPriorityLevel[]).map((lvl) => (
-                  <span key={lvl} className="inline-flex items-center gap-1.5">
-                    <span className={`h-2.5 w-2.5 rounded-full ${PRIORITY_META[lvl].dot}`} />
-                    {PRIORITY_META[lvl].label}
-                  </span>
-                ))}
-                <span className="inline-flex items-center gap-1 text-indigo-800 ml-auto">
-                  <Layers className="h-3.5 w-3.5" aria-hidden="true" />
-                  Shaded halo = clustered report concentration
-                </span>
-              </div>
-            </div>
-
-            <aside className="lg:col-span-4 rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 space-y-3">
-              <h2 className="text-base font-extrabold text-slate-900">Selected Incident</h2>
-              {!selected ? (
-                <p className="text-sm text-slate-600">
-                  Click any marker on the map to inspect its summary.
-                </p>
-              ) : (
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between gap-2 flex-wrap">
-                    <PriorityBadge priority={selected.priority} />
-                    <span className="rounded-full bg-indigo-50 border border-indigo-200 px-2.5 py-0.5 text-xs font-bold text-indigo-900">
-                      {selected.reportCount}{' '}
-                      {selected.reportCount === 1 ? 'report' : 'related reports'}
-                    </span>
-                  </div>
-                  <p className="text-base font-bold text-slate-900">{selected.title}</p>
-                  <p className="text-xs font-semibold text-blue-800">
-                    {formatBackendCategory(selected.category)} • {selected.pendingCount} pending
-                  </p>
-                  {selected.summary && (
-                    <p className="text-sm text-slate-700 leading-relaxed">{selected.summary}</p>
-                  )}
-                  <p className="text-xs text-slate-600 inline-flex items-center gap-1">
-                    <MapPin className="h-3.5 w-3.5 text-blue-600" aria-hidden="true" />
-                    {selected.locationLabel} ({selected.latitude.toFixed(4)},{' '}
-                    {selected.longitude.toFixed(4)})
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => navigate(selected.detailRoute)}
-                    className="w-full rounded-xl bg-blue-700 px-4 py-2.5 text-xs font-bold text-white hover:bg-blue-800"
-                  >
-                    View Details
-                  </button>
                 </div>
               )}
-            </aside>
+
+              {/* Map Legend */}
+              <div className="absolute top-3 left-3 z-20 rounded-xl bg-white/95 border border-slate-200 p-2.5 text-[11px] space-y-1 shadow-sm">
+                <p className="font-bold text-slate-900">Hazard Legend</p>
+                <div className="flex items-center gap-1.5">
+                  <span className="h-3 w-3 rounded-full bg-red-600 inline-block" />
+                  <span>Verified Active Hazard</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <span className="h-3 w-3 rounded-full bg-amber-500 ring-2 ring-amber-200 inline-block" />
+                  <span>Pending / Unverified Report</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <span className="h-3 w-3 rounded-full bg-emerald-600 inline-block" />
+                  <span>Resolved Hazard</span>
+                </div>
+              </div>
+
+              {/* Zoom Controls */}
+              <div className="absolute bottom-3 right-3 z-20 flex flex-col gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setZoom((z) => Math.min(MAX_ZOOM, z + 1))}
+                  aria-label="Zoom in"
+                  className="h-10 w-10 rounded-xl bg-white/95 border border-slate-200 shadow-sm flex items-center justify-center text-slate-900 hover:border-blue-600"
+                >
+                  <Plus className="h-4 w-4" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setZoom((z) => Math.max(MIN_ZOOM, z - 1))}
+                  aria-label="Zoom out"
+                  className="h-10 w-10 rounded-xl bg-white/95 border border-slate-200 shadow-sm flex items-center justify-center text-slate-900 hover:border-blue-600"
+                >
+                  <Minus className="h-4 w-4" aria-hidden="true" />
+                </button>
+              </div>
+
+              {!showOfflineFallback && (
+                <div className="absolute bottom-2 left-2 z-20 rounded bg-white/85 px-1.5 py-0.5 text-[10px] text-slate-600 pointer-events-none">
+                  © OpenStreetMap contributors
+                </div>
+              )}
+
+              {/* Actual Coordinate Markers */}
+              {mappableReports.map((r) => {
+                if (typeof r.latitude !== 'number' || typeof r.longitude !== 'number') return null;
+                const pt = project(r.latitude, r.longitude);
+                if (pt.x < -30 || pt.x > viewport.width + 30 || pt.y < -30 || pt.y > viewport.height + 30) {
+                  return null;
+                }
+                const isVerified = r.status === 'verified' || r.status === 'in_progress';
+                const isResolved = r.status === 'resolved';
+                const markerClass = isResolved
+                  ? 'bg-emerald-600 text-white border-white'
+                  : isVerified
+                    ? 'bg-red-600 text-white border-white'
+                    : 'bg-amber-500 text-white border-white ring-4 ring-amber-400/35';
+
+                return (
+                  <button
+                    key={r.id}
+                    type="button"
+                    onClick={() => {
+                      setSelected(r);
+                      setStatusMsg(null);
+                    }}
+                    style={{ left: `${pt.x}px`, top: `${pt.y}px` }}
+                    aria-label={`${r.title} (${isVerified ? 'Verified' : 'Unverified'})`}
+                    className={`absolute -translate-x-1/2 -translate-y-1/2 z-10 h-9 w-9 rounded-full border-2 shadow-md flex items-center justify-center ${markerClass}`}
+                  >
+                    {isResolved ? (
+                      <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+                    ) : isVerified ? (
+                      <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+                    ) : (
+                      <AlertTriangle className="h-4 w-4" aria-hidden="true" />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            {mappableReports.length === 0 && (
+              <p className="text-xs text-slate-600 bg-white rounded-xl border border-slate-200 p-3">
+                No guest reports with valid GPS coordinates match the current filter. Reports without
+                GPS coordinates remain visible in Guest Reports.
+              </p>
+            )}
           </div>
-        </>
+
+          {/* Selected Hazard Inspector */}
+          <div className="lg:col-span-4 space-y-3">
+            {selected ? (
+              <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-3">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <PriorityBadge priority={selected.effectivePriority} />
+                  <span
+                    className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                      selected.status === 'verified' || selected.status === 'in_progress'
+                        ? 'bg-red-100 text-red-900'
+                        : selected.status === 'resolved'
+                          ? 'bg-emerald-100 text-emerald-900'
+                          : 'bg-amber-100 text-amber-900'
+                    }`}
+                  >
+                    {selected.status === 'verified' || selected.status === 'in_progress'
+                      ? 'Verified Hazard'
+                      : selected.status === 'resolved'
+                        ? 'Resolved'
+                        : 'Pending / Unverified'}
+                  </span>
+                </div>
+
+                {selected.isDemoData && (
+                  <span className="inline-block rounded bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-900">
+                    DEMO / SIMULATED RECORD
+                  </span>
+                )}
+
+                <h2 className="text-base font-extrabold text-slate-900">{selected.title}</h2>
+                <p className="text-xs text-slate-600">
+                  <strong>Category:</strong>{' '}
+                  {formatBackendCategory(selected.damageCategory || selected.category)}
+                </p>
+                <p className="text-xs text-slate-600 flex items-center gap-1">
+                  <MapPin className="h-3.5 w-3.5 text-blue-600 shrink-0" aria-hidden="true" />
+                  <span>
+                    {selected.locationLabel || 'Odisha'} (
+                    {selected.latitude?.toFixed(4)}, {selected.longitude?.toFixed(4)})
+                  </span>
+                </p>
+
+                {statusMsg && (
+                  <p className="rounded-xl bg-blue-50 border border-blue-200 px-3 py-2 text-xs font-semibold text-blue-900">
+                    {statusMsg}
+                  </p>
+                )}
+
+                <div className="space-y-2 pt-2 border-t border-slate-100">
+                  <button
+                    type="button"
+                    disabled={statusBusy}
+                    onClick={() => void handleStatusUpdate(selected.id, 'verified')}
+                    className="w-full rounded-xl bg-blue-700 px-3 py-2 text-xs font-bold text-white hover:bg-blue-800 disabled:opacity-60"
+                  >
+                    Verify Hazard on Map
+                  </button>
+                  <button
+                    type="button"
+                    disabled={statusBusy}
+                    onClick={() => void handleStatusUpdate(selected.id, 'resolved')}
+                    className="w-full rounded-xl bg-emerald-700 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-800 disabled:opacity-60"
+                  >
+                    Mark Hazard Resolved
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => navigate(`/demo-staff/reports/${encodeURIComponent(selected.id)}`)}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-800 hover:bg-slate-50"
+                  >
+                    Open Full Report
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="rounded-2xl border border-slate-200 bg-white p-5 text-sm text-slate-600">
+                Select any marker on the Hazard Map to inspect its linked report and update its
+                verified hazard status.
+              </div>
+            )}
+          </div>
+        </div>
       )}
     </StaffLayout>
   );

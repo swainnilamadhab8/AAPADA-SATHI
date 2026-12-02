@@ -40,6 +40,7 @@ import {
   isResolvedStatus,
   sortReportsByPriority,
 } from './staffPriorityEngine.mjs';
+import { analyzeReportWithAiAssistant } from './staffAiAssistant.mjs';
 import { hashPassword, loadDb, saveDb, verifyPassword } from './store.mjs';
 
 const mockAadhaarOtpStore = new Map();
@@ -147,6 +148,18 @@ function hasGuestContact(r) {
   );
 }
 
+function recordNotification(db, entry) {
+  if (!Array.isArray(db.notifications)) db.notifications = [];
+  db.notifications.unshift({
+    id: `notif-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    createdAt: new Date().toISOString(),
+    ...entry,
+  });
+  if (db.notifications.length > 200) {
+    db.notifications = db.notifications.slice(0, 200);
+  }
+}
+
 function buildStaffReportSummary(r, clusterMap) {
   const cluster = clusterMap.get(r.id) || null;
   const priorityInfo = getEffectivePriority(r, cluster ? cluster.reportCount : 1);
@@ -208,6 +221,7 @@ function buildStaffReportSummary(r, clusterMap) {
     aiPriority: priorityInfo.aiPriority,
     effectivePriority: priorityInfo.effectivePriority,
     staffPriorityOverride: priorityInfo.staffPriorityOverride,
+    aiAssistant: r.aiAssistant || null,
     clusterId: cluster ? cluster.clusterId : null,
     clusterSize: cluster ? cluster.reportCount : 1,
     clusterTitle: cluster ? cluster.title : null,
@@ -1191,9 +1205,22 @@ const server = http.createServer(async (req, res) => {
         ],
       };
       applyAiPriorityToReport(newReport, await assessReportPriorityWithGemini(newReport, 1));
+      newReport.aiAssistant = await analyzeReportWithAiAssistant(newReport, 1);
       if (newReport.aiPriority?.level === 'critical') {
         newReport.escalatedToBoth = true;
       }
+      recordNotification(db, {
+        kind: 'submission_ack',
+        channel: 'personal',
+        reportId: newReport.id,
+        referenceId: newReport.referenceId,
+        area: newReport.locationLabel || 'Odisha',
+        titleEn: `Personal Report Submitted (${newReport.referenceId})`,
+        titleOr: `ବ୍ୟକ୍ତିଗତ ରିପୋର୍ଟ ଦାଖଲ ହୋଇଛି (${newReport.referenceId})`,
+        messageEn: `Your ${newReport.damageCategory || newReport.category} report was received and assigned for officer review.`,
+        messageOr: `ଆପଣଙ୍କ ରିପୋର୍ଟ ଗ୍ରହଣ କରାଯାଇଛି ଏବଂ ଅଧିକାରୀଙ୍କ ସମୀକ୍ଷା ପାଇଁ ପଠାଯାଇଛି।`,
+        deliveryStatus: 'recorded_acknowledgement',
+      });
 
       db.reports.unshift(newReport);
 
@@ -1467,9 +1494,22 @@ const server = http.createServer(async (req, res) => {
         ],
       };
       applyAiPriorityToReport(report, await assessReportPriorityWithGemini(report, 1));
+      report.aiAssistant = await analyzeReportWithAiAssistant(report, 1);
       if (report.aiPriority?.level === 'critical') {
         report.escalatedToBoth = true;
       }
+      recordNotification(db, {
+        kind: 'submission_ack',
+        channel: 'guest',
+        reportId: report.id,
+        referenceId: report.referenceId,
+        area: report.locationLabel || 'Odisha',
+        titleEn: `Emergency Report Received (${report.referenceId})`,
+        titleOr: `ଜରୁରୀକାଳୀନ ରିପୋର୍ଟ ମିଳିଛି (${report.referenceId})`,
+        messageEn: `Guest emergency report (${category}) at ${report.locationLabel || 'Odisha'} queued for Guest & Emergency Officer review.`,
+        messageOr: `${report.locationLabel || 'ଓଡ଼ିଶା'} ରୁ ଜରୁରୀକାଳୀନ ରିପୋର୍ଟ ସମୀକ୍ଷା ପାଇଁ ପଠାଯାଇଛି।`,
+        deliveryStatus: 'recorded_acknowledgement',
+      });
       db.reports.unshift(report);
       syncAndPersistClusters(db);
       saveDb(db);
@@ -1808,6 +1848,9 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === 'GET' && pathname === '/api/staff/hotspots') {
       if (!staffSessionUser) return sendJson(req, res, 401, { error: 'Unauthorized' });
+      if (staffSessionUser.role !== 'Operations Officer') {
+        return sendJson(req, res, 403, { error: 'Hazard Map is restricted to Guest & Emergency Report Officer' });
+      }
       const { allowedReports, clusters } = getRoleHydratedClusters(staffSessionUser.role);
       const clusterMap = new Map();
       for (const cl of clusters) {
@@ -1827,6 +1870,152 @@ const server = http.createServer(async (req, res) => {
             typeof r.longitude === 'number'
         ),
       });
+    }
+
+    if (
+      req.method === 'POST' &&
+      pathname.startsWith('/api/staff/hazard-map/') &&
+      pathname.endsWith('/status')
+    ) {
+      if (!staffSessionUser) return sendJson(req, res, 401, { error: 'Unauthorized' });
+      if (staffSessionUser.role !== 'Operations Officer') {
+        return sendJson(req, res, 403, { error: 'Hazard Map updates are restricted to Guest & Emergency Report Officer' });
+      }
+      const id = decodeURIComponent(
+        pathname.replace('/api/staff/hazard-map/', '').replace('/status', '')
+      );
+      const report = (db.reports || []).find((r) => r.id === id || r.referenceId === id);
+      if (!report) return sendJson(req, res, 404, { error: 'Hazard report not found' });
+      if (!isReportAllowedForStaffRole(report, staffSessionUser.role)) {
+        return sendJson(req, res, 403, { error: 'Forbidden for current staff role' });
+      }
+      const body = await readJsonBody(req);
+      const nextStatus = String(body.status || '').trim().toLowerCase();
+      const note = String(body.note || '').trim() || `Hazard status updated to ${nextStatus}`;
+      if (!['verified', 'in_progress', 'resolved', 'rejected'].includes(nextStatus)) {
+        return sendJson(req, res, 400, { error: 'Invalid hazard status' });
+      }
+      const now = new Date().toISOString();
+      report.status = nextStatus;
+      report.updatedAt = now;
+      report.reviewedBy = staffSessionUser.name;
+      recordNotification(db, {
+        kind: 'status_update',
+        channel: getReportSubmissionChannel(report),
+        reportId: report.id,
+        referenceId: report.referenceId,
+        area: report.locationLabel || 'Odisha',
+        titleEn: `Case Status Updated: ${requestedStatus.toUpperCase()} (${report.referenceId || report.id})`,
+        titleOr: `ରିପୋର୍ଟ ସ୍ଥିତି ଅପଡେଟ୍ (${report.referenceId || report.id})`,
+        messageEn: note || `Status updated to ${requestedStatus} by ${staffSessionUser.name}.`,
+        messageOr: note || `ସ୍ଥିତି ${requestedStatus} କୁ ଅପଡେଟ୍ ହୋଇଛି।`,
+        approvedBy: staffSessionUser.name,
+        deliveryStatus: 'recorded_status_update',
+      });
+      report.timeline = report.timeline || [];
+      report.timeline.push({
+        status: nextStatus,
+        timestamp: now,
+        explanation: `${note} (Updated by ${staffSessionUser.name})`,
+      });
+      if (!report.evidenceVerification) {
+        report.evidenceVerification = { verificationHistory: [], staffDecision: null };
+      }
+      report.evidenceVerification.verificationHistory = [
+        ...(report.evidenceVerification.verificationHistory || []),
+        {
+          actor: `${staffSessionUser.name} (${staffSessionUser.role})`,
+          action: `hazard_map_status: ${nextStatus}`,
+          note,
+          timestamp: now,
+        },
+      ];
+      recordNotification(db, {
+        kind: 'status_update',
+        channel: 'guest',
+        reportId: report.id,
+        referenceId: report.referenceId,
+        area: report.locationLabel || 'Odisha',
+        titleEn: `Hazard Status Updated: ${nextStatus.toUpperCase()} (${report.referenceId})`,
+        titleOr: `ବିପଦ ସ୍ଥିତି ଅପଡେଟ୍: ${nextStatus.toUpperCase()}`,
+        messageEn: note,
+        messageOr: note,
+        approvedBy: staffSessionUser.name,
+        deliveryStatus: 'recorded_status_update',
+      });
+      syncAndPersistClusters(db);
+      saveDb(db);
+      return sendJson(req, res, 200, { ok: true, id: report.id, status: report.status });
+    }
+
+    if (req.method === 'GET' && pathname === '/api/staff/notifications') {
+      if (!staffSessionUser) return sendJson(req, res, 401, { error: 'Unauthorized' });
+      const all = Array.isArray(db.notifications) ? db.notifications : [];
+      const filtered =
+        staffSessionUser.role === 'Operations Officer'
+          ? all.filter((n) => n.channel === 'guest' || n.kind === 'local_hazard_alert')
+          : all.filter((n) => n.channel === 'personal');
+      return sendJson(req, res, 200, filtered);
+    }
+
+    if (req.method === 'POST' && pathname === '/api/staff/notifications/publish') {
+      if (!staffSessionUser) return sendJson(req, res, 401, { error: 'Unauthorized' });
+      if (staffSessionUser.role !== 'Operations Officer') {
+        return sendJson(req, res, 403, { error: 'Local hazard alerts are restricted to Guest & Emergency Report Officer' });
+      }
+      const body = await readJsonBody(req);
+      const area = String(body.area || '').trim();
+      const titleEn = String(body.titleEn || '').trim();
+      const messageEn = String(body.messageEn || '').trim();
+      const titleOr = String(body.titleOr || '').trim();
+      const messageOr = String(body.messageOr || '').trim();
+      const confirmedByHuman = Boolean(body.confirmedByHuman);
+
+      if (!confirmedByHuman) {
+        return sendJson(req, res, 400, {
+          error: 'Explicit human review and confirmation is required before recording a local hazard alert.',
+        });
+      }
+      if (!area || !titleEn || !messageEn) {
+        return sendJson(req, res, 400, {
+          error: 'Geographic area, English title, and English message are required.',
+        });
+      }
+
+      const existingRecent = (db.notifications || []).find(
+        (n) =>
+          n.kind === 'local_hazard_alert' &&
+          n.area === area &&
+          n.titleEn === titleEn &&
+          Date.now() - new Date(n.createdAt).getTime() < 30000
+      );
+      if (existingRecent) {
+        return sendJson(req, res, 409, {
+          error: 'Duplicate alert prevented: this alert was just recorded for this area.',
+        });
+      }
+
+      const entry = {
+        id: `notif-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        createdAt: new Date().toISOString(),
+        kind: 'local_hazard_alert',
+        channel: 'guest',
+        area,
+        titleEn,
+        titleOr: titleOr || titleEn,
+        messageEn,
+        messageOr: messageOr || messageEn,
+        approvedBy: staffSessionUser.name,
+        approvedStaffId: staffSessionUser.staffId,
+        approvedRole: staffSessionUser.role,
+        deliveryStatus: 'draft_preview_recorded',
+        gatewayNote:
+          'No external SMS/government CAP broadcast gateway is configured; recorded as an audited local hazard notification preview.',
+      };
+      if (!Array.isArray(db.notifications)) db.notifications = [];
+      db.notifications.unshift(entry);
+      saveDb(db);
+      return sendJson(req, res, 201, entry);
     }
 
     if (req.method === 'GET' && pathname === '/api/staff/clusters') {
@@ -2570,6 +2759,19 @@ const server = http.createServer(async (req, res) => {
       ];
       report.updatedAt = now;
       report.reviewedBy = staffSessionUser.name;
+      recordNotification(db, {
+        kind: 'status_update',
+        channel: getReportSubmissionChannel(report),
+        reportId: report.id,
+        referenceId: report.referenceId,
+        area: report.locationLabel || 'Odisha',
+        titleEn: `Case Status Updated: ${requestedStatus.toUpperCase()} (${report.referenceId || report.id})`,
+        titleOr: `ରିପୋର୍ଟ ସ୍ଥିତି ଅପଡେଟ୍ (${report.referenceId || report.id})`,
+        messageEn: note || `Status updated to ${requestedStatus} by ${staffSessionUser.name}.`,
+        messageOr: note || `ସ୍ଥିତି ${requestedStatus} କୁ ଅପଡେଟ୍ ହୋଇଛି।`,
+        approvedBy: staffSessionUser.name,
+        deliveryStatus: 'recorded_status_update',
+      });
       report.reviewedAt = now;
       report.timeline = [
         ...(report.timeline || []),
@@ -2607,6 +2809,10 @@ const server = http.createServer(async (req, res) => {
         relatedCluster ? relatedCluster.reportCount : 1
       );
       applyAiPriorityToReport(report, aiResult);
+      report.aiAssistant = await analyzeReportWithAiAssistant(
+        report,
+        relatedCluster ? relatedCluster.reportCount : 1
+      );
       if (aiResult.level === 'critical') {
         report.escalatedToBoth = true;
       }
@@ -2619,6 +2825,7 @@ const server = http.createServer(async (req, res) => {
         ...sanitizeReportForStaffRole(report, staffSessionUser.role),
         submissionChannel: getReportSubmissionChannel(report),
         aiPriority: priorityInfo.aiPriority,
+        aiAssistant: report.aiAssistant,
         effectivePriority: priorityInfo.effectivePriority,
         staffPriorityOverride: priorityInfo.staffPriorityOverride,
         relatedCluster,
@@ -2658,6 +2865,19 @@ const server = http.createServer(async (req, res) => {
       ];
       report.updatedAt = now;
       report.reviewedBy = staffSessionUser.name;
+      recordNotification(db, {
+        kind: 'status_update',
+        channel: getReportSubmissionChannel(report),
+        reportId: report.id,
+        referenceId: report.referenceId,
+        area: report.locationLabel || 'Odisha',
+        titleEn: `Case Status Updated: ${requestedStatus.toUpperCase()} (${report.referenceId || report.id})`,
+        titleOr: `ରିପୋର୍ଟ ସ୍ଥିତି ଅପଡେଟ୍ (${report.referenceId || report.id})`,
+        messageEn: note || `Status updated to ${requestedStatus} by ${staffSessionUser.name}.`,
+        messageOr: note || `ସ୍ଥିତି ${requestedStatus} କୁ ଅପଡେଟ୍ ହୋଇଛି।`,
+        approvedBy: staffSessionUser.name,
+        deliveryStatus: 'recorded_status_update',
+      });
       report.reviewedAt = now;
       report.timeline = [
         ...(report.timeline || []),
@@ -2718,6 +2938,19 @@ const server = http.createServer(async (req, res) => {
       ];
       report.updatedAt = now;
       report.reviewedBy = staffSessionUser.name;
+      recordNotification(db, {
+        kind: 'status_update',
+        channel: getReportSubmissionChannel(report),
+        reportId: report.id,
+        referenceId: report.referenceId,
+        area: report.locationLabel || 'Odisha',
+        titleEn: `Case Status Updated: ${requestedStatus.toUpperCase()} (${report.referenceId || report.id})`,
+        titleOr: `ରିପୋର୍ଟ ସ୍ଥିତି ଅପଡେଟ୍ (${report.referenceId || report.id})`,
+        messageEn: note || `Status updated to ${requestedStatus} by ${staffSessionUser.name}.`,
+        messageOr: note || `ସ୍ଥିତି ${requestedStatus} କୁ ଅପଡେଟ୍ ହୋଇଛି।`,
+        approvedBy: staffSessionUser.name,
+        deliveryStatus: 'recorded_status_update',
+      });
       report.reviewedAt = now;
       report.timeline = [
         ...(report.timeline || []),
@@ -2823,6 +3056,19 @@ const server = http.createServer(async (req, res) => {
 
       report.updatedAt = now;
       report.reviewedBy = staffSessionUser.name;
+      recordNotification(db, {
+        kind: 'status_update',
+        channel: getReportSubmissionChannel(report),
+        reportId: report.id,
+        referenceId: report.referenceId,
+        area: report.locationLabel || 'Odisha',
+        titleEn: `Case Status Updated: ${requestedStatus.toUpperCase()} (${report.referenceId || report.id})`,
+        titleOr: `ରିପୋର୍ଟ ସ୍ଥିତି ଅପଡେଟ୍ (${report.referenceId || report.id})`,
+        messageEn: note || `Status updated to ${requestedStatus} by ${staffSessionUser.name}.`,
+        messageOr: note || `ସ୍ଥିତି ${requestedStatus} କୁ ଅପଡେଟ୍ ହୋଇଛି।`,
+        approvedBy: staffSessionUser.name,
+        deliveryStatus: 'recorded_status_update',
+      });
       report.reviewedAt = now;
       report.timeline = [
         ...(report.timeline || []),
@@ -2854,6 +3100,13 @@ const server = http.createServer(async (req, res) => {
         report,
         relatedCluster ? relatedCluster.reportCount : 1
       );
+      if (!report.aiAssistant) {
+        report.aiAssistant = await analyzeReportWithAiAssistant(
+          report,
+          relatedCluster ? relatedCluster.reportCount : 1
+        );
+        saveDb(db);
+      }
       const sanitized = sanitizeReportForStaffRole(report, staffSessionUser.role);
       return sendJson(req, res, 200, {
         ...sanitized,
@@ -2866,6 +3119,7 @@ const server = http.createServer(async (req, res) => {
         guestContactAvailable: hasGuestContact(report),
         nextRequiredAction: deriveNextRequiredAction(report, deriveOwnershipStatus(report)),
         aiPriority: priorityInfo.aiPriority,
+        aiAssistant: report.aiAssistant,
         effectivePriority: priorityInfo.effectivePriority,
         staffPriorityOverride: priorityInfo.staffPriorityOverride,
         relatedCluster,
@@ -2958,6 +3212,19 @@ const server = http.createServer(async (req, res) => {
       }
       report.updatedAt = now;
       report.reviewedBy = staffSessionUser.name;
+      recordNotification(db, {
+        kind: 'status_update',
+        channel: getReportSubmissionChannel(report),
+        reportId: report.id,
+        referenceId: report.referenceId,
+        area: report.locationLabel || 'Odisha',
+        titleEn: `Case Status Updated: ${requestedStatus.toUpperCase()} (${report.referenceId || report.id})`,
+        titleOr: `ରିପୋର୍ଟ ସ୍ଥିତି ଅପଡେଟ୍ (${report.referenceId || report.id})`,
+        messageEn: note || `Status updated to ${requestedStatus} by ${staffSessionUser.name}.`,
+        messageOr: note || `ସ୍ଥିତି ${requestedStatus} କୁ ଅପଡେଟ୍ ହୋଇଛି।`,
+        approvedBy: staffSessionUser.name,
+        deliveryStatus: 'recorded_status_update',
+      });
       report.reviewedAt = now;
       report.timeline = [
         ...(report.timeline || []),
@@ -3082,9 +3349,22 @@ const server = http.createServer(async (req, res) => {
         ],
       };
       applyAiPriorityToReport(report, await assessReportPriorityWithGemini(report, 1));
+      report.aiAssistant = await analyzeReportWithAiAssistant(report, 1);
       if (report.aiPriority?.level === 'critical') {
         report.escalatedToBoth = true;
       }
+      recordNotification(db, {
+        kind: 'submission_ack',
+        channel: 'personal',
+        reportId: report.id,
+        referenceId: report.referenceId,
+        area: report.locationLabel || 'Odisha',
+        titleEn: `Missing Person Case Received (${report.referenceId})`,
+        titleOr: `ନିଖୋଜ ବ୍ୟକ୍ତି ରିପୋର୍ଟ ମିଳିଛି (${report.referenceId})`,
+        messageEn: `Private missing-person case queued for Personal Citizen Case Officer review.`,
+        messageOr: `ନିଖୋଜ ବ୍ୟକ୍ତି ରିପୋର୍ଟ ଅଧିକାରୀଙ୍କ ସମୀକ୍ଷା ପାଇଁ ପଠାଯାଇଛି।`,
+        deliveryStatus: 'recorded_acknowledgement',
+      });
       db.reports.unshift(report);
       syncAndPersistClusters(db);
       saveDb(db);
@@ -3201,9 +3481,22 @@ const server = http.createServer(async (req, res) => {
         ],
       };
       applyAiPriorityToReport(report, await assessReportPriorityWithGemini(report, 1));
+      report.aiAssistant = await analyzeReportWithAiAssistant(report, 1);
       if (report.aiPriority?.level === 'critical') {
         report.escalatedToBoth = true;
       }
+      recordNotification(db, {
+        kind: 'submission_ack',
+        channel: 'personal',
+        reportId: report.id,
+        referenceId: report.referenceId,
+        area: report.locationLabel || 'Odisha',
+        titleEn: `Missing Person Case Received (${report.referenceId})`,
+        titleOr: `ନିଖୋଜ ବ୍ୟକ୍ତି ରିପୋର୍ଟ ମିଳିଛି (${report.referenceId})`,
+        messageEn: `Private missing-person case queued for Personal Citizen Case Officer review.`,
+        messageOr: `ନିଖୋଜ ବ୍ୟକ୍ତି ରିପୋର୍ଟ ଅଧିକାରୀଙ୍କ ସମୀକ୍ଷା ପାଇଁ ପଠାଯାଇଛି।`,
+        deliveryStatus: 'recorded_acknowledgement',
+      });
       db.reports.unshift(report);
       syncAndPersistClusters(db);
       saveDb(db);

@@ -67,6 +67,43 @@ export interface StaffOperationsSummary {
   resolvedToday: number;
 }
 
+export interface StaffAiAssistant {
+  available: boolean;
+  source: 'gemini' | 'rules' | 'unavailable';
+  statusLabel: string;
+  summary: string;
+  englishTranslation?: string | null;
+  suggestedCategory: string;
+  extractedLocation: string;
+  missingInformation: string[];
+  suggestedPriority: 'critical' | 'high' | 'medium' | 'normal';
+  priorityReason: string;
+  recommendedRole: 'Operations Officer' | 'Administrator' | 'Manual Review';
+  routingReason: string;
+  evidenceObservations: string[];
+  recommendedNextAction: string;
+  confidence?: number | null;
+  analyzedAt?: string;
+}
+
+export interface StaffNotificationRecord {
+  id: string;
+  createdAt: string;
+  kind: 'submission_ack' | 'status_update' | 'local_hazard_alert';
+  channel: 'guest' | 'personal';
+  reportId?: string;
+  referenceId?: string;
+  area: string;
+  titleEn: string;
+  titleOr?: string;
+  messageEn: string;
+  messageOr?: string;
+  approvedBy?: string;
+  approvedRole?: string;
+  deliveryStatus?: string;
+  gatewayNote?: string;
+}
+
 export interface StaffPriorityInfo {
   level: 'critical' | 'high' | 'medium' | 'normal';
   priority?: 'CRITICAL' | 'HIGH' | 'MEDIUM' | 'NORMAL';
@@ -212,6 +249,7 @@ export interface BackendStaffReportSummary {
   possibleDuplicate: boolean;
   aiSignalAvailable?: boolean;
   aiPriority?: StaffPriorityInfo;
+  aiAssistant?: StaffAiAssistant | null;
   effectivePriority?: 'critical' | 'high' | 'medium' | 'normal';
   staffPriorityOverride?: StaffPriorityOverride | null;
   clusterId?: string | null;
@@ -286,6 +324,7 @@ export interface BackendStaffReportDetail {
   } | null;
   nextRequiredAction?: string;
   guestContactAvailable?: boolean;
+  aiAssistant?: StaffAiAssistant | null;
   category: string;
   damageCategory?: string;
   title: string;
@@ -1404,6 +1443,85 @@ export function formatBackendStatus(status: string): string {
       return 'Rejected';
     default:
       return status.replace(/_/g, ' ');
+  }
+}
+
+export async function fetchStaffNotifications(): Promise<
+  | { ok: true; notifications: StaffNotificationRecord[] }
+  | { ok: false; status: number; error: string }
+> {
+  const baseUrl = getStaffApiBaseUrl();
+  if (!baseUrl) return { ok: false, status: 0, error: 'Backend URL is not configured.' };
+  try {
+    const res = await fetch(`${baseUrl}/api/staff/notifications`, {
+      credentials: 'include',
+      headers: { Accept: 'application/json' },
+    });
+    if (!res.ok) {
+      const body = (await res.json().catch(() => ({}))) as { error?: string };
+      return { ok: false, status: res.status, error: body.error || `Failed (${res.status})` };
+    }
+    const data = (await res.json()) as StaffNotificationRecord[];
+    return { ok: true, notifications: Array.isArray(data) ? data : [] };
+  } catch {
+    return { ok: false, status: 0, error: 'Network error while loading notifications.' };
+  }
+}
+
+export async function publishLocalHazardNotification(payload: {
+  area: string;
+  titleEn: string;
+  titleOr?: string;
+  messageEn: string;
+  messageOr?: string;
+  confirmedByHuman: boolean;
+}): Promise<
+  | { ok: true; notification: StaffNotificationRecord }
+  | { ok: false; status: number; error: string }
+> {
+  const baseUrl = getStaffApiBaseUrl();
+  if (!baseUrl) return { ok: false, status: 0, error: 'Backend URL is not configured.' };
+  try {
+    const res = await fetch(`${baseUrl}/api/staff/notifications/publish`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const body = (await res.json().catch(() => ({}))) as StaffNotificationRecord & { error?: string };
+    if (!res.ok) {
+      return { ok: false, status: res.status, error: body.error || `Failed (${res.status})` };
+    }
+    return { ok: true, notification: body };
+  } catch {
+    return { ok: false, status: 0, error: 'Network error while publishing local hazard alert.' };
+  }
+}
+
+export async function updateHazardMapStatus(
+  reportId: string,
+  status: 'verified' | 'in_progress' | 'resolved' | 'rejected',
+  note: string
+): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
+  const baseUrl = getStaffApiBaseUrl();
+  if (!baseUrl) return { ok: false, status: 0, error: 'Backend URL is not configured.' };
+  try {
+    const res = await fetch(
+      `${baseUrl}/api/staff/hazard-map/${encodeURIComponent(reportId)}/status`,
+      {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status, note }),
+      }
+    );
+    if (!res.ok) {
+      const body = (await res.json().catch(() => ({}))) as { error?: string };
+      return { ok: false, status: res.status, error: body.error || `Failed (${res.status})` };
+    }
+    return { ok: true };
+  } catch {
+    return { ok: false, status: 0, error: 'Network error while updating hazard status.' };
   }
 }
 

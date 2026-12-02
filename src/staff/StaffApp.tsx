@@ -24,6 +24,18 @@ const ReportDetailPage = lazy(() =>
 const ReliefApplicationsPage = lazy(() =>
   import('./pages/ReliefApplicationsPage').then((m) => ({ default: m.ReliefApplicationsPage }))
 );
+const IncidentMapPage = lazy(() =>
+  import('./pages/IncidentMapPage').then((m) => ({ default: m.IncidentMapPage }))
+);
+const NotificationsPage = lazy(() =>
+  import('./pages/NotificationsPage').then((m) => ({ default: m.NotificationsPage }))
+);
+const MissingPersons = lazy(() =>
+  import('./pages/MissingPersons').then((m) => ({ default: m.MissingPersons }))
+);
+const HistoryPage = lazy(() =>
+  import('./pages/HistoryPage').then((m) => ({ default: m.HistoryPage }))
+);
 
 function StaffLoadingFallback() {
   return (
@@ -141,6 +153,41 @@ export function StaffApp() {
                 moduleName="Relief Applications"
               >
                 <ReliefApplicationsPage />
+              </RequireStaffRoute>
+            }
+          />
+          <Route
+            path="/demo-staff/hazard-map"
+            element={
+              <RequireStaffRoute route="/demo-staff/hazard-map" moduleName="Hazard Map">
+                <IncidentMapPage />
+              </RequireStaffRoute>
+            }
+          />
+          <Route
+            path="/demo-staff/notifications"
+            element={
+              <RequireStaffRoute route="/demo-staff/notifications" moduleName="Notifications">
+                <NotificationsPage />
+              </RequireStaffRoute>
+            }
+          />
+          <Route
+            path="/demo-staff/missing-persons"
+            element={
+              <RequireStaffRoute
+                route="/demo-staff/missing-persons"
+                moduleName="Missing People Cases"
+              >
+                <MissingPersons />
+              </RequireStaffRoute>
+            }
+          />
+          <Route
+            path="/demo-staff/history"
+            element={
+              <RequireStaffRoute route="/demo-staff/history" moduleName="Activity History">
+                <HistoryPage />
               </RequireStaffRoute>
             }
           />

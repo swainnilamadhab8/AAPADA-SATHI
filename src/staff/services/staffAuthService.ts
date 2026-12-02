@@ -15,37 +15,42 @@ export interface StaffRoleMeta {
 export const DEMO_STAFF_ACCOUNTS: StaffRoleMeta[] = [
   {
     staffId: 'OPS001',
-    displayName: 'Guest Report Officer',
-    displayRole: 'Guest Report Officer',
+    displayName: 'Guest & Emergency Report Officer',
+    displayRole: 'Guest & Emergency Report Officer',
     role: 'Operations Officer',
-    unit: 'Guest Mode Reports Desk',
-    initials: 'GR',
+    unit: 'Guest Mode & Public Hazard Desk',
+    initials: 'GE',
     permissionsSummary: [
-      'Guest Damage Reports & Missing-Person Reports',
-      'AI Priority Queue (Guest Mode only)',
-      'Verify, reject, or request more info',
+      'Guest Emergency & Public Hazard Reports',
+      'Emergency Priority Queue & AI Triage',
+      'Hazard Map & Local Hazard Notifications',
     ],
     allowedRoutes: [
       '/demo-staff',
       '/demo-staff/reports',
       '/demo-staff/priority-queue',
+      '/demo-staff/hazard-map',
+      '/demo-staff/notifications',
+      '/demo-staff/history',
     ],
   },
   {
     staffId: 'ADMIN001',
-    displayName: 'Citizen Personal Case Officer',
-    displayRole: 'Citizen Personal Case Officer',
+    displayName: 'Personal Citizen Case Officer',
+    displayRole: 'Personal Citizen Case Officer',
     role: 'Administrator',
-    unit: 'Authenticated Citizen Cases & Relief Desk',
+    unit: 'Authenticated Citizen Cases Desk',
     initials: 'PC',
     permissionsSummary: [
-      'Authenticated Personal Reports & Missing-Person Cases',
-      'Citizen Relief Applications',
-      'Follow-up & Case Status Updates',
+      'Authenticated Personal Loss Reports (House, Crop, Livestock)',
+      'Missing People Cases & Private Verification',
+      'Case Status Updates & Activity History',
     ],
     allowedRoutes: [
       '/demo-staff',
       '/demo-staff/reports',
+      '/demo-staff/missing-persons',
+      '/demo-staff/history',
       '/demo-staff/relief-applications',
     ],
   },
@@ -54,8 +59,8 @@ export const DEMO_STAFF_ACCOUNTS: StaffRoleMeta[] = [
 export const DEMO_STAFF_LOGIN_ACCOUNTS = DEMO_STAFF_ACCOUNTS;
 
 export function getStaffRoleLabel(role?: StaffRole | null): string {
-  if (role === 'Administrator') return 'Citizen Personal Case Officer';
-  if (role === 'Operations Officer') return 'Guest Report Officer';
+  if (role === 'Administrator') return 'Personal Citizen Case Officer';
+  if (role === 'Operations Officer') return 'Guest & Emergency Report Officer';
   return 'Staff';
 }
 

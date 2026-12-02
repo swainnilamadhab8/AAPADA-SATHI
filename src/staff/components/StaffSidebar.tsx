@@ -2,13 +2,15 @@ import { useEffect } from 'react';
 import {
   Activity,
   AlertTriangle,
+  Bell,
   ChevronLeft,
   ChevronRight,
   ClipboardList,
-  HandCoins,
   Home,
   LogOut,
+  MapPin,
   ShieldCheck,
+  UserSearch,
   X,
 } from 'lucide-react';
 import { NavLink, useNavigate } from 'react-router-dom';
@@ -25,7 +27,8 @@ interface NavItem {
 }
 
 export const STAFF_NAV_ITEMS: NavItem[] = [
-  { to: '/demo-staff', label: 'Home', icon: Home, end: true },
+  { to: '/demo-staff', label: 'Overview', icon: Home, end: true },
+  // Staff 1 — Guest & Emergency Report Officer
   {
     to: '/demo-staff/reports',
     label: 'Guest Reports',
@@ -34,10 +37,29 @@ export const STAFF_NAV_ITEMS: NavItem[] = [
   },
   {
     to: '/demo-staff/priority-queue',
-    label: 'Priority Queue',
+    label: 'Emergency Priority Queue',
     icon: AlertTriangle,
     roleOnly: 'Operations Officer',
   },
+  {
+    to: '/demo-staff/hazard-map',
+    label: 'Hazard Map',
+    icon: MapPin,
+    roleOnly: 'Operations Officer',
+  },
+  {
+    to: '/demo-staff/notifications',
+    label: 'Notifications',
+    icon: Bell,
+    roleOnly: 'Operations Officer',
+  },
+  {
+    to: '/demo-staff/history',
+    label: 'Activity History',
+    icon: Activity,
+    roleOnly: 'Operations Officer',
+  },
+  // Staff 2 — Personal Citizen Case Officer
   {
     to: '/demo-staff/reports',
     label: 'Personal Reports',
@@ -45,9 +67,15 @@ export const STAFF_NAV_ITEMS: NavItem[] = [
     roleOnly: 'Administrator',
   },
   {
-    to: '/demo-staff/relief-applications',
-    label: 'Relief Applications',
-    icon: HandCoins,
+    to: '/demo-staff/missing-persons',
+    label: 'Missing People Cases',
+    icon: UserSearch,
+    roleOnly: 'Administrator',
+  },
+  {
+    to: '/demo-staff/history',
+    label: 'Activity History',
+    icon: Activity,
     roleOnly: 'Administrator',
   },
 ];

@@ -6,15 +6,19 @@ import {
   CheckCircle2,
   Clock,
   MapPin,
+  RefreshCw,
   ShieldAlert,
+  Sparkles,
 } from 'lucide-react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useStaffAuth } from '../auth/StaffAuthContext';
 import { BackendErrorCard, BackendLoadingCard } from '../components/BackendStateView';
 import { PriorityBadge } from '../components/PriorityBadge';
+import { PriorityOverrideModal } from '../components/PriorityOverrideModal';
 import { StaffEvidenceImage } from '../components/StaffEvidenceImage';
 import { StaffLayout } from '../layouts/StaffLayout';
 import {
+  analyzeStaffReportPriority,
   fetchLiveStaffReportById,
   formatBackendCategory,
   formatBackendStatus,
@@ -38,6 +42,8 @@ export function ReportDetailPage() {
   const [actionMsg, setActionMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   const [modalMode, setModalMode] = useState<'info' | 'reject' | 'resolve' | null>(null);
+  const [priorityModalOpen, setPriorityModalOpen] = useState(false);
+  const [aiBusy, setAiBusy] = useState(false);
   const [reasonInput, setReasonInput] = useState('');
   const [actionTakenInput, setActionTakenInput] = useState('');
 
@@ -208,12 +214,30 @@ export function ReportDetailPage() {
               <section className="rounded-2xl border border-slate-200 bg-white p-5 space-y-4">
                 <div className="space-y-1">
                   <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                    Description
+                    Original Citizen Description
                   </h2>
                   <p className="text-base text-slate-900 leading-relaxed whitespace-pre-wrap">
                     {report.description || 'No description provided.'}
                   </p>
                 </div>
+
+                {(typeof report.latitude === 'number' ||
+                  report.evidenceVerification?.exif?.capturedAt) && (
+                  <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700 flex flex-wrap gap-4">
+                    {typeof report.latitude === 'number' && typeof report.longitude === 'number' && (
+                      <span>
+                        <strong>GPS Coordinates:</strong> {report.latitude.toFixed(5)},{' '}
+                        {report.longitude.toFixed(5)}
+                      </span>
+                    )}
+                    {report.evidenceVerification?.exif?.capturedAt && (
+                      <span>
+                        <strong>Capture Timestamp:</strong>{' '}
+                        {report.evidenceVerification.exif.capturedAt}
+                      </span>
+                    )}
+                  </div>
+                )}
 
                 {!isGuestOfficer && report.fullName && (
                   <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs text-slate-800 space-y-1">
@@ -255,6 +279,109 @@ export function ReportDetailPage() {
                       <p>{report.aiPriority.reason || report.aiPriority.explanation}</p>
                     </div>
                   </div>
+                )}
+              </section>
+
+              {/* AI Report Assistant Structured Analysis */}
+              <section className="rounded-2xl border border-blue-200 bg-blue-50/30 p-5 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Sparkles className="h-4 w-4 text-blue-700" aria-hidden="true" />
+                    <h2 className="text-base font-extrabold text-slate-900">
+                      AI Report Assistant
+                    </h2>
+                    <span className="rounded-full bg-white border border-blue-200 px-2.5 py-0.5 text-[11px] font-bold text-blue-900">
+                      {report.aiAssistant?.statusLabel || 'AI Assistant'}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={aiBusy}
+                    onClick={async () => {
+                      if (!report || aiBusy) return;
+                      setAiBusy(true);
+                      await analyzeStaffReportPriority(report.id);
+                      await loadDetail();
+                      setAiBusy(false);
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg border border-blue-300 bg-white px-2.5 py-1 text-xs font-semibold text-blue-800 hover:bg-blue-50 disabled:opacity-60"
+                  >
+                    <RefreshCw className={`h-3 w-3 ${aiBusy ? 'animate-spin' : ''}`} aria-hidden="true" />
+                    Re-analyze
+                  </button>
+                </div>
+
+                {report.aiAssistant ? (
+                  <div className="space-y-3 text-xs text-slate-800">
+                    <div className="rounded-xl bg-white border border-slate-200 p-3 space-y-1">
+                      <p className="font-bold text-slate-900">AI Summary</p>
+                      <p className="text-sm text-slate-800">{report.aiAssistant.summary}</p>
+                      {report.aiAssistant.englishTranslation && (
+                        <p className="text-xs text-blue-900 pt-1">
+                          <strong>Odia-to-English Translation:</strong>{' '}
+                          {report.aiAssistant.englishTranslation}
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <div className="rounded-xl bg-white border border-slate-200 p-3 space-y-1">
+                        <p className="font-bold text-slate-900">Suggested Category &amp; Location</p>
+                        <p>
+                          <strong>Category:</strong> {formatBackendCategory(report.aiAssistant.suggestedCategory)}
+                        </p>
+                        <p>
+                          <strong>Extracted Location:</strong> {report.aiAssistant.extractedLocation}
+                        </p>
+                      </div>
+
+                      <div className="rounded-xl bg-white border border-slate-200 p-3 space-y-1">
+                        <p className="font-bold text-slate-900">Staff Routing Recommendation</p>
+                        <p>
+                          <strong>Recommended:</strong>{' '}
+                          {report.aiAssistant.recommendedRole === 'Operations Officer'
+                            ? 'Staff 1 (Guest & Emergency Officer)'
+                            : report.aiAssistant.recommendedRole === 'Administrator'
+                              ? 'Staff 2 (Personal Case Officer)'
+                              : 'Manual Review'}
+                        </p>
+                        <p className="text-slate-600">{report.aiAssistant.routingReason}</p>
+                      </div>
+                    </div>
+
+                    {report.aiAssistant.missingInformation.length > 0 && (
+                      <div className="rounded-xl bg-amber-50 border border-amber-200 p-3 space-y-1">
+                        <p className="font-bold text-amber-950">Missing Information</p>
+                        <ul className="list-disc pl-4 space-y-0.5 text-amber-900">
+                          {report.aiAssistant.missingInformation.map((item) => (
+                            <li key={item}>{item}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+
+                    <div className="rounded-xl bg-white border border-slate-200 p-3 space-y-1">
+                      <p className="font-bold text-slate-900">Evidence Observations &amp; Next Action</p>
+                      <ul className="list-disc pl-4 space-y-0.5 text-slate-700">
+                        {report.aiAssistant.evidenceObservations.map((obs) => (
+                          <li key={obs}>{obs}</li>
+                        ))}
+                      </ul>
+                      <p className="pt-1 text-blue-900">
+                        <strong>Recommended Next Action:</strong>{' '}
+                        {report.aiAssistant.recommendedNextAction}
+                      </p>
+                      {typeof report.aiAssistant.confidence === 'number' && (
+                        <p className="text-slate-500">
+                          Model confidence: {Math.round(report.aiAssistant.confidence * 100)}%
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                ) : (
+                  <p className="text-xs text-slate-600">
+                    AI analysis is currently unavailable. Staff can process this report manually.
+                  </p>
                 )}
               </section>
 
@@ -373,6 +500,14 @@ export function ReportDetailPage() {
                   >
                     Mark Resolved
                   </button>
+                  <button
+                    type="button"
+                    disabled={actionBusy}
+                    onClick={() => setPriorityModalOpen(true)}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-bold text-slate-800 hover:bg-slate-50 disabled:opacity-60"
+                  >
+                    Change Priority
+                  </button>
                 </div>
               </section>
 
@@ -406,6 +541,14 @@ export function ReportDetailPage() {
             </div>
           </div>
         </div>
+      )}
+
+      {priorityModalOpen && report && (
+        <PriorityOverrideModal
+          report={report}
+          onClose={() => setPriorityModalOpen(false)}
+          onSaved={() => void loadDetail()}
+        />
       )}
 
       {/* Reason / Resolution Modal */}
