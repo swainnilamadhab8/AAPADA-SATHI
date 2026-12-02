@@ -136,7 +136,7 @@ export function StaffLogin() {
                   ODISHA DISASTER CONNECT
                 </h1>
                 <p className="text-xs font-semibold tracking-widest text-blue-300 uppercase mt-0.5">
-                  STAFF OPERATIONS PORTAL
+                  STAFF PORTAL
                 </p>
               </div>
             </div>

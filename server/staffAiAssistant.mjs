@@ -121,7 +121,7 @@ function buildRuleFallbackAssistant(report, clusterCount = 1) {
     englishTranslation: hasOdia
       ? 'Automatic Odia-to-English translation is unavailable because Gemini AI is not connected. Please review the original Odia text.'
       : null,
-    suggestedCategory: report.damageCategory || report.category || 'other',
+    suggestedCategory: report.emergencyType || report.damageCategory || report.category || 'other',
     extractedLocation: report.locationLabel || 'Not specified',
     missingInformation,
     suggestedPriority: rule.level,

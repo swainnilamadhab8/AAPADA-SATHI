@@ -190,13 +190,17 @@ function buildStaffReportSummary(r, clusterMap) {
     nextRequiredAction: deriveNextRequiredAction(r, ownershipStatus),
     guestContactAvailable: hasGuestContact(r),
     category: r.category,
+    emergencyType: r.emergencyType || null,
     damageCategory: r.damageCategory,
     title: r.title,
     description: r.description,
     status: r.status,
     severity: r.severity || null,
     locationLabel: r.locationLabel || 'Odisha',
-    district: r.district || null,
+    district: r.district || r.personalLossDetails?.district || null,
+    block: r.block || r.personalLossDetails?.block || null,
+    gramPanchayat: r.gramPanchayat || r.personalLossDetails?.gramPanchayat || null,
+    village: r.village || r.personalLossDetails?.village || null,
     locality: r.locality || null,
     latitude: typeof r.latitude === 'number' ? r.latitude : null,
     longitude: typeof r.longitude === 'number' ? r.longitude : null,
@@ -1473,7 +1477,8 @@ const server = http.createServer(async (req, res) => {
         clientRequestId: clientRequestId || undefined,
         referenceId,
         category: 'emergency',
-        title: `Emergency Report (${category.replace('_', ' ')}) — ${location.locality || 'Odisha'}`,
+        emergencyType: category,
+        title: `Emergency Report (${category.replace(/_/g, ' ')}) — ${location.locality || 'Odisha'}`,
         description,
         submittedAt: now,
         updatedAt: now,
@@ -1899,19 +1904,6 @@ const server = http.createServer(async (req, res) => {
       report.status = nextStatus;
       report.updatedAt = now;
       report.reviewedBy = staffSessionUser.name;
-      recordNotification(db, {
-        kind: 'status_update',
-        channel: getReportSubmissionChannel(report),
-        reportId: report.id,
-        referenceId: report.referenceId,
-        area: report.locationLabel || 'Odisha',
-        titleEn: `Case Status Updated: ${requestedStatus.toUpperCase()} (${report.referenceId || report.id})`,
-        titleOr: `ରିପୋର୍ଟ ସ୍ଥିତି ଅପଡେଟ୍ (${report.referenceId || report.id})`,
-        messageEn: note || `Status updated to ${requestedStatus} by ${staffSessionUser.name}.`,
-        messageOr: note || `ସ୍ଥିତି ${requestedStatus} କୁ ଅପଡେଟ୍ ହୋଇଛି।`,
-        approvedBy: staffSessionUser.name,
-        deliveryStatus: 'recorded_status_update',
-      });
       report.timeline = report.timeline || [];
       report.timeline.push({
         status: nextStatus,
@@ -2577,18 +2569,54 @@ const server = http.createServer(async (req, res) => {
         if (!reason) {
           return sendJson(req, res, 400, { error: 'An escalation reason is required.' });
         }
+        const allowedEscStatuses = ['Pending', 'Escalated', 'Acknowledged', 'Failed'];
+        const escalationStatus = allowedEscStatuses.includes(body.escalationStatus)
+          ? body.escalationStatus
+          : 'Escalated';
+        const destination =
+          String(body.destination || report.assignedDepartment || 'District Emergency Operations Centre (DEOC)').trim();
+        const departmentCode = String(body.departmentCode || report.departmentCode || 'DEPT-DEOC').trim();
+        const escalationReference = String(body.escalationReference || '').trim() || undefined;
         report.ownershipStatus = 'escalated';
         report.escalatedToBoth = true;
         report.escalation = {
           reason,
           note: note || undefined,
+          destination,
+          departmentCode,
+          escalationStatus,
+          escalationReference,
           escalatedByStaffId: staffSessionUser.staffId,
           escalatedByName: staffSessionUser.name,
           escalatedAt: now,
         };
         auditAction = 'case_escalated';
-        auditNote = `${reason}${note ? ` — ${note}` : ''}`;
-        timelineExplanation = `Case escalated by ${staffSessionUser.name}: ${reason}`;
+        auditNote = `[${escalationStatus}] ${destination}: ${reason}${escalationReference ? ` (Ref: ${escalationReference})` : ''}`;
+        timelineExplanation = `Emergency escalated to ${destination} (${escalationStatus}) by ${staffSessionUser.name}: ${reason}`;
+      } else if (action === 'update_escalation') {
+        const allowedEscStatuses = ['Pending', 'Escalated', 'Acknowledged', 'Failed'];
+        const escalationStatus = allowedEscStatuses.includes(body.escalationStatus)
+          ? body.escalationStatus
+          : 'Acknowledged';
+        const escalationReference = String(body.escalationReference || '').trim() || undefined;
+        report.escalation = {
+          ...(report.escalation || {
+            reason: 'Emergency escalation update',
+            destination: report.assignedDepartment || 'District Emergency Operations Centre (DEOC)',
+            departmentCode: report.departmentCode || 'DEPT-DEOC',
+            escalatedByStaffId: staffSessionUser.staffId,
+            escalatedByName: staffSessionUser.name,
+            escalatedAt: now,
+          }),
+          escalationStatus,
+          escalationReference: escalationReference || report.escalation?.escalationReference,
+          note: note || report.escalation?.note,
+          updatedAt: now,
+          updatedByName: staffSessionUser.name,
+        };
+        auditAction = 'escalation_status_updated';
+        auditNote = `Escalation status -> ${escalationStatus}${escalationReference ? ` (Ref: ${escalationReference})` : ''}`;
+        timelineExplanation = `Escalation status updated to ${escalationStatus} by ${staffSessionUser.name}${escalationReference ? ` — Ref: ${escalationReference}` : ''}.`;
       } else if (action === 'resolve') {
         const resolutionDescription = String(body.resolutionDescription || note || '').trim();
         const actionTaken = String(body.actionTaken || '').trim();
@@ -2765,10 +2793,10 @@ const server = http.createServer(async (req, res) => {
         reportId: report.id,
         referenceId: report.referenceId,
         area: report.locationLabel || 'Odisha',
-        titleEn: `Case Status Updated: ${requestedStatus.toUpperCase()} (${report.referenceId || report.id})`,
+        titleEn: `Case Status Updated (${report.referenceId || report.id})`,
         titleOr: `ରିପୋର୍ଟ ସ୍ଥିତି ଅପଡେଟ୍ (${report.referenceId || report.id})`,
-        messageEn: note || `Status updated to ${requestedStatus} by ${staffSessionUser.name}.`,
-        messageOr: note || `ସ୍ଥିତି ${requestedStatus} କୁ ଅପଡେଟ୍ ହୋଇଛି।`,
+        messageEn: `Case status is now ${String(report.status || 'updated').toUpperCase()} (updated by ${staffSessionUser.name}).`,
+        messageOr: `ରିପୋର୍ଟ ସ୍ଥିତି ${String(report.status || 'updated').toUpperCase()} କୁ ଅପଡେଟ୍ ହୋଇଛି।`,
         approvedBy: staffSessionUser.name,
         deliveryStatus: 'recorded_status_update',
       });
@@ -2871,10 +2899,10 @@ const server = http.createServer(async (req, res) => {
         reportId: report.id,
         referenceId: report.referenceId,
         area: report.locationLabel || 'Odisha',
-        titleEn: `Case Status Updated: ${requestedStatus.toUpperCase()} (${report.referenceId || report.id})`,
+        titleEn: `Case Status Updated (${report.referenceId || report.id})`,
         titleOr: `ରିପୋର୍ଟ ସ୍ଥିତି ଅପଡେଟ୍ (${report.referenceId || report.id})`,
-        messageEn: note || `Status updated to ${requestedStatus} by ${staffSessionUser.name}.`,
-        messageOr: note || `ସ୍ଥିତି ${requestedStatus} କୁ ଅପଡେଟ୍ ହୋଇଛି।`,
+        messageEn: `Case status is now ${String(report.status || 'updated').toUpperCase()} (updated by ${staffSessionUser.name}).`,
+        messageOr: `ରିପୋର୍ଟ ସ୍ଥିତି ${String(report.status || 'updated').toUpperCase()} କୁ ଅପଡେଟ୍ ହୋଇଛି।`,
         approvedBy: staffSessionUser.name,
         deliveryStatus: 'recorded_status_update',
       });
@@ -2944,10 +2972,10 @@ const server = http.createServer(async (req, res) => {
         reportId: report.id,
         referenceId: report.referenceId,
         area: report.locationLabel || 'Odisha',
-        titleEn: `Case Status Updated: ${requestedStatus.toUpperCase()} (${report.referenceId || report.id})`,
+        titleEn: `Case Status Updated (${report.referenceId || report.id})`,
         titleOr: `ରିପୋର୍ଟ ସ୍ଥିତି ଅପଡେଟ୍ (${report.referenceId || report.id})`,
-        messageEn: note || `Status updated to ${requestedStatus} by ${staffSessionUser.name}.`,
-        messageOr: note || `ସ୍ଥିତି ${requestedStatus} କୁ ଅପଡେଟ୍ ହୋଇଛି।`,
+        messageEn: `Case status is now ${String(report.status || 'updated').toUpperCase()} (updated by ${staffSessionUser.name}).`,
+        messageOr: `ରିପୋର୍ଟ ସ୍ଥିତି ${String(report.status || 'updated').toUpperCase()} କୁ ଅପଡେଟ୍ ହୋଇଛି।`,
         approvedBy: staffSessionUser.name,
         deliveryStatus: 'recorded_status_update',
       });
@@ -3062,10 +3090,10 @@ const server = http.createServer(async (req, res) => {
         reportId: report.id,
         referenceId: report.referenceId,
         area: report.locationLabel || 'Odisha',
-        titleEn: `Case Status Updated: ${requestedStatus.toUpperCase()} (${report.referenceId || report.id})`,
+        titleEn: `Case Status Updated (${report.referenceId || report.id})`,
         titleOr: `ରିପୋର୍ଟ ସ୍ଥିତି ଅପଡେଟ୍ (${report.referenceId || report.id})`,
-        messageEn: note || `Status updated to ${requestedStatus} by ${staffSessionUser.name}.`,
-        messageOr: note || `ସ୍ଥିତି ${requestedStatus} କୁ ଅପଡେଟ୍ ହୋଇଛି।`,
+        messageEn: `Case status is now ${String(report.status || 'updated').toUpperCase()} (updated by ${staffSessionUser.name}).`,
+        messageOr: `ରିପୋର୍ଟ ସ୍ଥିତି ${String(report.status || 'updated').toUpperCase()} କୁ ଅପଡେଟ୍ ହୋଇଛି।`,
         approvedBy: staffSessionUser.name,
         deliveryStatus: 'recorded_status_update',
       });
@@ -3218,10 +3246,10 @@ const server = http.createServer(async (req, res) => {
         reportId: report.id,
         referenceId: report.referenceId,
         area: report.locationLabel || 'Odisha',
-        titleEn: `Case Status Updated: ${requestedStatus.toUpperCase()} (${report.referenceId || report.id})`,
+        titleEn: `Case Status Updated (${report.referenceId || report.id})`,
         titleOr: `ରିପୋର୍ଟ ସ୍ଥିତି ଅପଡେଟ୍ (${report.referenceId || report.id})`,
-        messageEn: note || `Status updated to ${requestedStatus} by ${staffSessionUser.name}.`,
-        messageOr: note || `ସ୍ଥିତି ${requestedStatus} କୁ ଅପଡେଟ୍ ହୋଇଛି।`,
+        messageEn: `Case status is now ${String(report.status || 'updated').toUpperCase()} (updated by ${staffSessionUser.name}).`,
+        messageOr: `ରିପୋର୍ଟ ସ୍ଥିତି ${String(report.status || 'updated').toUpperCase()} କୁ ଅପଡେଟ୍ ହୋଇଛି।`,
         approvedBy: staffSessionUser.name,
         deliveryStatus: 'recorded_status_update',
       });

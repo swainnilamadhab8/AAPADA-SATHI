@@ -67,7 +67,7 @@ export function BackendErrorCard({
       <div className="flex items-start gap-2.5 text-red-900">
         <AlertCircle className="h-5 w-5 text-red-600 shrink-0 mt-0.5" aria-hidden="true" />
         <div className="space-y-1">
-          <p className="text-sm font-bold">Unable to load live backend data</p>
+          <p className="text-sm font-bold">Unable to load records</p>
           <p className="text-xs text-red-800">{error}</p>
         </div>
       </div>

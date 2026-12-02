@@ -56,9 +56,8 @@ export function ReportsMonitoring() {
   const categories = useMemo(() => {
     const set = new Set<string>();
     for (const r of reports) {
-      if (r.damageCategory || r.category) {
-        set.add(String(r.damageCategory || r.category));
-      }
+      const cat = r.emergencyType || r.damageCategory || r.category;
+      if (cat) set.add(String(cat));
     }
     return Array.from(set);
   }, [reports]);
@@ -66,7 +65,7 @@ export function ReportsMonitoring() {
   const filteredReports = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const list = reports.filter((r) => {
-      const cat = String(r.damageCategory || r.category || '');
+      const cat = String(r.emergencyType || r.damageCategory || r.category || '');
       if (categoryFilter !== 'all' && cat !== categoryFilter) return false;
       if (priorityFilter !== 'all' && (r.effectivePriority || 'normal') !== priorityFilter) {
         return false;
@@ -79,7 +78,7 @@ export function ReportsMonitoring() {
         }
       }
       if (q) {
-        const hay = `${r.title} ${r.description || ''} ${r.locationLabel || ''} ${r.referenceId || r.id}`.toLowerCase();
+        const hay = `${r.title} ${r.description || ''} ${r.locationLabel || ''} ${r.district || ''} ${r.village || ''} ${r.referenceId || r.id}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -87,9 +86,14 @@ export function ReportsMonitoring() {
 
     return [...list].sort((a, b) => {
       if (sortMode === 'priority') {
+        const aClosed = ['resolved', 'rejected', 'closed'].includes(a.status) ? 1 : 0;
+        const bClosed = ['resolved', 'rejected', 'closed'].includes(b.status) ? 1 : 0;
+        if (aClosed !== bClosed) return aClosed - bClosed;
         const pa = PRIORITY_RANK[a.effectivePriority || 'normal'] ?? 3;
         const pb = PRIORITY_RANK[b.effectivePriority || 'normal'] ?? 3;
         if (pa !== pb) return pa - pb;
+        // Within each priority, oldest unhandled reports first
+        return new Date(a.submittedAt).getTime() - new Date(b.submittedAt).getTime();
       }
       const ta = new Date(a.submittedAt).getTime();
       const tb = new Date(b.submittedAt).getTime();
@@ -228,13 +232,18 @@ export function ReportsMonitoring() {
                         {rep.referenceId || rep.id}
                       </span>
                       <span className="rounded-full bg-blue-50 border border-blue-200 px-2 py-0.5 text-[11px] font-bold text-blue-900">
-                        {formatBackendCategory(rep.damageCategory || rep.category)}
+                        {formatBackendCategory(rep.emergencyType || rep.damageCategory || rep.category)}
                       </span>
                       <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-700">
                         Source: {sourceLabel}
                       </span>
                       <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-slate-800">
                         {formatBackendStatus(rep.status)}
+                      </span>
+                      <span className="rounded-full bg-indigo-50 border border-indigo-200 px-2 py-0.5 text-[11px] font-semibold text-indigo-900">
+                        {rep.aiAssistant?.source === 'gemini' || rep.aiPriority?.source === 'gemini'
+                          ? 'AI Suggested'
+                          : 'Rule Fallback'}
                       </span>
                     </div>
 

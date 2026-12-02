@@ -133,7 +133,7 @@ export function StaffSidebar({
                   ODISHA DISASTER CONNECT
                 </p>
                 <p className="text-[10px] font-semibold tracking-widest text-blue-300 truncate">
-                  STAFF OPERATIONS PORTAL
+                  STAFF PORTAL
                 </p>
               </div>
             )}
@@ -210,7 +210,7 @@ export function StaffSidebar({
             title="Backend Staff Session Active"
           >
             <Activity className="h-3.5 w-3.5 text-emerald-400 shrink-0" aria-hidden="true" />
-            {!isCompact && <span>BACKEND SESSION</span>}
+            {!isCompact && <span>Staff Account</span>}
           </div>
 
           {session && (

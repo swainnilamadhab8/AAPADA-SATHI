@@ -86,6 +86,7 @@ export function computeRulePriority(report, clusterSize = 1) {
     ' '
   );
   const category = String(report.category || '').toLowerCase();
+  const emergencyType = String(report.emergencyType || '').toLowerCase();
   const damageCategory = String(report.damageCategory || '').toLowerCase();
   const severity = String(report.severity || '').toLowerCase();
   const peopleAffected = Number(report.peopleAffected || 0);
@@ -93,11 +94,21 @@ export function computeRulePriority(report, clusterSize = 1) {
   const factors = [];
   const urgencyIndicators = [];
 
+  const isSelectedTrapped = emergencyType === 'trapped_rescue';
+  const isSelectedMedical = emergencyType === 'medical_emergency';
+  const isSelectedFire = emergencyType === 'fire_hazard';
+  const isSelectedFlood = emergencyType === 'flood_water';
+  const isSelectedElectric = emergencyType === 'electric_hazard' || damageCategory === 'electric_pole';
+  const isSelectedLightning = emergencyType === 'lightning_storm';
+  const isSelectedRoadBlocked = emergencyType === 'road_blocked' || damageCategory === 'tree' || damageCategory === 'road';
+
   const hasMedicalCritical =
+    isSelectedMedical ||
     /\b(medical emergency|heart attack|stroke|unconscious|not breathing|difficulty breathing|heavy bleeding|severe bleeding|snake\s*bite|ambulance|critical injury|life[\s-]?threat|dying|collapsed person|urgent medical)\b/i.test(
       text
     );
   const hasTrappedOrStranded =
+    isSelectedTrapped ||
     /\b(trapped|stranded|stuck on roof|rooftop|swept away|drowning|submerged|under debris|buried|cannot move|unable to move|rescue needed|need rescue|cut off by flood|dangerous flood)\b/i.test(
       text
     );
@@ -163,9 +174,13 @@ export function computeRulePriority(report, clusterSize = 1) {
       text
     ) || category === 'shelter_complaint';
   const hasPublicHazardInfra =
-    /\b(live wire|fallen electric pole|electric pole|transformer|bridge collapse|bridge damage|wall collapse|roof collapse|road blocked|highway blocked|main road cut)\b/i.test(
+    isSelectedFire ||
+    isSelectedFlood ||
+    isSelectedElectric ||
+    isSelectedLightning ||
+    /\b(live wire|fallen electric pole|electric pole|transformer|bridge collapse|bridge damage|wall collapse|roof collapse|highway blocked|main road cut)\b/i.test(
       text
-    ) || damageCategory === 'electric_hazard';
+    );
   const isSevere =
     severity === 'severe' ||
     severity === 'high' ||
@@ -208,7 +223,6 @@ export function computeRulePriority(report, clusterSize = 1) {
   }
 
   if (
-    category === 'emergency' ||
     category === 'missing_person' ||
     hasVulnerablePerson ||
     hasSupplyShortage ||
@@ -245,6 +259,27 @@ export function computeRulePriority(report, clusterSize = 1) {
       summary: `${report.title || 'Citizen report'}: ${explanation}`,
       confidence: null,
       factors,
+      source: 'rules',
+      sourceLabel: 'Rule-based assessment',
+      evaluatedAt: nowIso,
+    };
+  }
+
+  if (isSelectedRoadBlocked || emergencyType === 'other_urgent') {
+    const explanation = isSelectedRoadBlocked
+      ? 'Fallen tree or road obstruction reported without immediate life danger.'
+      : 'Emergency report submitted; review details and verify local impact.';
+    return {
+      level: 'medium',
+      priority: 'MEDIUM',
+      reason: explanation,
+      explanation,
+      urgencyIndicators: isSelectedRoadBlocked ? ['Road obstruction reported'] : ['Requires staff verification'],
+      requiresHumanReview: true,
+      insufficientInformation: false,
+      summary: `${report.title || 'Citizen report'}: ${explanation}`,
+      confidence: null,
+      factors: [isSelectedRoadBlocked ? 'road_blocked' : 'other_urgent'],
       source: 'rules',
       sourceLabel: 'Rule-based assessment',
       evaluatedAt: nowIso,

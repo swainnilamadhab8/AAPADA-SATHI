@@ -35,11 +35,11 @@ export const PRIORITY_META: Record<
     subtitle: 'Review soon',
   },
   normal: {
-    label: 'NORMAL',
+    label: 'LOW',
     dot: 'bg-emerald-600',
     badgeClass: 'bg-emerald-100 text-emerald-900 border-emerald-300',
     cardClass: 'border-emerald-200 bg-emerald-50/70 hover:border-emerald-400',
-    subtitle: 'Regular review',
+    subtitle: 'Low priority',
   },
 };
 
@@ -82,7 +82,7 @@ export function PriorityReportCard({
         <div className="flex flex-wrap items-center gap-2">
           <PriorityBadge priority={priority} />
           <span className="rounded-full bg-blue-50 border border-blue-200 px-2.5 py-0.5 text-xs font-semibold text-blue-900">
-            {formatBackendCategory(report.category)}
+            {formatBackendCategory(report.emergencyType || report.damageCategory || report.category)}
           </span>
           <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-700">
             {formatBackendStatus(report.status)}

@@ -41,11 +41,13 @@ export function ReportDetailPage() {
   const [actionBusy, setActionBusy] = useState(false);
   const [actionMsg, setActionMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
-  const [modalMode, setModalMode] = useState<'info' | 'reject' | 'resolve' | null>(null);
+  const [modalMode, setModalMode] = useState<'info' | 'reject' | 'resolve' | 'escalate' | null>(null);
   const [priorityModalOpen, setPriorityModalOpen] = useState(false);
   const [aiBusy, setAiBusy] = useState(false);
   const [reasonInput, setReasonInput] = useState('');
   const [actionTakenInput, setActionTakenInput] = useState('');
+  const [escStatusInput, setEscStatusInput] = useState<'Pending' | 'Escalated' | 'Acknowledged' | 'Failed'>('Escalated');
+  const [escRefInput, setEscRefInput] = useState('');
 
   const loadDetail = useCallback(async () => {
     if (!id) return;
@@ -139,11 +141,30 @@ export function ReportDetailPage() {
         return;
       }
       setActionMsg({ type: 'ok', text: 'Marked Resolved.' });
+    } else if (modalMode === 'escalate') {
+      const res = await submitStaffCaseAction(report.id, {
+        action: 'escalate',
+        reason: cleanReason,
+        destination: report.assignedDepartment || 'District Emergency Operations Centre (DEOC)',
+        departmentCode: report.departmentCode || 'DEPT-DEOC',
+        escalationStatus: escStatusInput,
+        escalationReference: escRefInput.trim() || undefined,
+      });
+      setActionBusy(false);
+      if (!res.ok) {
+        setActionMsg({ type: 'err', text: res.error });
+        return;
+      }
+      setActionMsg({
+        type: 'ok',
+        text: `Escalation recorded (${escStatusInput}).`,
+      });
     }
 
     setModalMode(null);
     setReasonInput('');
     setActionTakenInput('');
+    setEscRefInput('');
     await loadDetail();
   };
 
@@ -181,7 +202,9 @@ export function ReportDetailPage() {
               <div className="flex flex-wrap items-center gap-2">
                 <PriorityBadge priority={report.effectivePriority} />
                 <span className="rounded-full bg-blue-50 border border-blue-200 px-2.5 py-0.5 text-xs font-semibold text-blue-900">
-                  {formatBackendCategory(report.category)}
+                  {formatBackendCategory(
+                    report.emergencyType || report.damageCategory || report.category
+                  )}
                 </span>
                 <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-bold text-slate-800">
                   {formatBackendStatus(report.status)}
@@ -461,6 +484,26 @@ export function ReportDetailPage() {
                   <button
                     type="button"
                     disabled={actionBusy}
+                    onClick={() => {
+                      setReasonInput(
+                        report.escalation?.reason ||
+                          `Escalating ${formatBackendCategory(report.emergencyType || report.damageCategory || report.category)} at ${report.locationLabel || 'Odisha'} for urgent response.`
+                      );
+                      setEscStatusInput(report.escalation?.escalationStatus || 'Escalated');
+                      setEscRefInput(report.escalation?.escalationReference || '');
+                      setModalMode('escalate');
+                    }}
+                    className={`w-full rounded-xl px-4 py-2.5 text-sm font-bold transition-colors disabled:opacity-60 ${
+                      report.effectivePriority === 'critical'
+                        ? 'bg-red-600 text-white hover:bg-red-700 shadow-sm'
+                        : 'border border-red-300 bg-red-50 text-red-900 hover:bg-red-100'
+                    }`}
+                  >
+                    Escalate Emergency
+                  </button>
+                  <button
+                    type="button"
+                    disabled={actionBusy}
                     onClick={() => void handleVerify()}
                     className="w-full rounded-xl bg-blue-700 px-4 py-2.5 text-sm font-bold text-white hover:bg-blue-800 disabled:opacity-60"
                   >
@@ -510,6 +553,37 @@ export function ReportDetailPage() {
                   </button>
                 </div>
               </section>
+
+              {/* Escalation Tracking Card */}
+              {report.escalation && (
+                <section className="rounded-2xl border border-red-200 bg-red-50/40 p-5 space-y-2 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="text-sm font-extrabold text-red-950">Emergency Escalation</h2>
+                    <span className="rounded-full bg-white border border-red-200 px-2.5 py-0.5 text-[11px] font-bold text-red-900">
+                      {report.escalation.escalationStatus || 'Escalated'}
+                    </span>
+                  </div>
+                  <p className="text-slate-800">
+                    <strong>Destination:</strong>{' '}
+                    {report.escalation.destination ||
+                      report.assignedDepartment ||
+                      'District Emergency Operations Centre (DEOC)'}
+                  </p>
+                  <p className="text-slate-700">
+                    <strong>Reason:</strong> {report.escalation.reason}
+                  </p>
+                  {report.escalation.escalationReference && (
+                    <p className="text-slate-700">
+                      <strong>Reference / Response:</strong>{' '}
+                      {report.escalation.escalationReference}
+                    </p>
+                  )}
+                  <p className="text-slate-500">
+                    Recorded by {report.escalation.escalatedByName} •{' '}
+                    {new Date(report.escalation.escalatedAt).toLocaleString('en-IN')}
+                  </p>
+                </section>
+              )}
 
               {/* Case History */}
               <section className="rounded-2xl border border-slate-200 bg-white p-5 space-y-3">
@@ -569,8 +643,69 @@ export function ReportDetailPage() {
                   ? isGuestOfficer
                     ? 'Reject Report'
                     : 'Reject Case'
-                  : 'Mark Resolved'}
+                  : modalMode === 'escalate'
+                    ? 'Escalate Emergency'
+                    : 'Mark Resolved'}
             </h2>
+
+            {modalMode === 'escalate' && (
+              <div className="space-y-3 text-xs">
+                <div className="rounded-xl bg-slate-50 border border-slate-200 p-3 space-y-1 text-slate-700">
+                  <p>
+                    <strong>Report ID:</strong> {report?.referenceId || report?.id}
+                  </p>
+                  <p>
+                    <strong>Emergency Type:</strong>{' '}
+                    {formatBackendCategory(
+                      report?.emergencyType || report?.damageCategory || report?.category || ''
+                    )}
+                  </p>
+                  <p>
+                    <strong>Location:</strong> {report?.locationLabel || 'Odisha'}
+                  </p>
+                  <p>
+                    <strong>Evidence:</strong> {report?.evidence?.length || 0} attachment(s)
+                  </p>
+                  <p>
+                    <strong>Authority Destination:</strong>{' '}
+                    {report?.assignedDepartment ||
+                      'District Emergency Operations Centre (DEOC)'}{' '}
+                    {report?.departmentCode ? `(${report.departmentCode})` : ''}
+                  </p>
+                </div>
+
+                <p className="text-[11px] text-amber-900 bg-amber-50 border border-amber-200 rounded-lg p-2">
+                  No automated external authority gateway is connected. Use configured contact
+                  channels manually and record the escalation status and reference below.
+                </p>
+
+                <label className="block font-bold text-slate-700 space-y-1">
+                  <span>Escalation Status</span>
+                  <select
+                    value={escStatusInput}
+                    onChange={(e) =>
+                      setEscStatusInput(
+                        e.target.value as 'Pending' | 'Escalated' | 'Acknowledged' | 'Failed'
+                      )
+                    }
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-900"
+                  >
+                    <option value="Pending">Pending (Prepared)</option>
+                    <option value="Escalated">Escalated (Forwarded Manually)</option>
+                    <option value="Acknowledged">Acknowledged by Authority</option>
+                    <option value="Failed">Failed (Unable to Reach)</option>
+                  </select>
+                </label>
+
+                <input
+                  type="text"
+                  value={escRefInput}
+                  onChange={(e) => setEscRefInput(e.target.value)}
+                  placeholder="Escalation reference or authority response (optional)..."
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                />
+              </div>
+            )}
 
             {modalMode === 'resolve' && (
               <input

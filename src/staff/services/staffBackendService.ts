@@ -207,6 +207,10 @@ export interface BackendStaffReportSummary {
   escalation?: {
     reason: string;
     note?: string;
+    destination?: string;
+    departmentCode?: string;
+    escalationStatus?: 'Pending' | 'Escalated' | 'Acknowledged' | 'Failed';
+    escalationReference?: string;
     escalatedByStaffId: string;
     escalatedByName: string;
     escalatedAt: string;
@@ -228,6 +232,7 @@ export interface BackendStaffReportSummary {
   nextRequiredAction?: string;
   guestContactAvailable?: boolean;
   category: string;
+  emergencyType?: string | null;
   damageCategory?: string;
   title: string;
   description?: string;
@@ -235,6 +240,9 @@ export interface BackendStaffReportSummary {
   severity?: string | null;
   locationLabel?: string;
   district?: string | null;
+  block?: string | null;
+  gramPanchayat?: string | null;
+  village?: string | null;
   locality?: string | null;
   latitude?: number | null;
   longitude?: number | null;
@@ -304,6 +312,10 @@ export interface BackendStaffReportDetail {
   escalation?: {
     reason: string;
     note?: string;
+    destination?: string;
+    departmentCode?: string;
+    escalationStatus?: 'Pending' | 'Escalated' | 'Acknowledged' | 'Failed';
+    escalationReference?: string;
     escalatedByStaffId: string;
     escalatedByName: string;
     escalatedAt: string;
@@ -326,6 +338,7 @@ export interface BackendStaffReportDetail {
   guestContactAvailable?: boolean;
   aiAssistant?: StaffAiAssistant | null;
   category: string;
+  emergencyType?: string | null;
   damageCategory?: string;
   title: string;
   description: string;
@@ -333,6 +346,9 @@ export interface BackendStaffReportDetail {
   severity?: string;
   locationLabel?: string;
   district?: string | null;
+  block?: string | null;
+  gramPanchayat?: string | null;
+  village?: string | null;
   locality?: string | null;
   latitude?: number;
   longitude?: number;
@@ -988,12 +1004,17 @@ export async function submitStaffCaseAction(
       | 'start_working'
       | 'request_info'
       | 'escalate'
+      | 'update_escalation'
       | 'resolve'
       | 'refer'
       | 'close'
       | 'transfer';
     note?: string;
     reason?: string;
+    destination?: string;
+    departmentCode?: string;
+    escalationStatus?: 'Pending' | 'Escalated' | 'Acknowledged' | 'Failed';
+    escalationReference?: string;
     resolutionDescription?: string;
     actionTaken?: string;
     referredAuthority?: string;
@@ -1409,11 +1430,47 @@ export function isReportClosed(status: string): boolean {
 }
 
 export function formatBackendCategory(category: string): string {
-  if (category === 'emergency') return 'Emergency';
-  if (category === 'damage') return 'Damage Report';
-  if (category === 'missing_person') return 'Missing Person';
-  if (category === 'shelter_complaint') return 'Shelter Complaint';
-  return category.replace(/_/g, ' ');
+  switch (String(category || '').toLowerCase()) {
+    case 'trapped_rescue':
+      return 'Trapped Person / Rescue';
+    case 'medical_emergency':
+      return 'Medical Emergency';
+    case 'fire_hazard':
+      return 'Fire / Gas Hazard';
+    case 'flood_water':
+    case 'flooding':
+      return 'Flood';
+    case 'electric_hazard':
+    case 'electric_pole':
+      return 'Fallen Electric Pole';
+    case 'road_blocked':
+    case 'tree':
+    case 'road':
+      return 'Fallen Tree / Blocked Road';
+    case 'lightning_storm':
+      return 'Lightning';
+    case 'other_urgent':
+      return 'Other Emergency';
+    case 'damage':
+    case 'building':
+    case 'infrastructure':
+    case 'other':
+      return 'Public Damage Report';
+    case 'house_shelter':
+      return 'House & Shelter Damage';
+    case 'crop_agriculture':
+      return 'Crop & Agriculture Damage';
+    case 'livestock_poultry':
+      return 'Livestock & Poultry Loss';
+    case 'emergency':
+      return 'Other Emergency';
+    case 'missing_person':
+      return 'Missing Person';
+    case 'shelter_complaint':
+      return 'Shelter Complaint';
+    default:
+      return String(category || 'Report').replace(/_/g, ' ');
+  }
 }
 
 export function formatBackendStatus(status: string): string {
