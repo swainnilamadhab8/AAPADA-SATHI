@@ -9,7 +9,6 @@ export type StaffRoutePath =
   | '/demo-staff/notifications'
   | '/demo-staff/missing-persons'
   | '/demo-staff/history'
-  | '/demo-staff/relief-applications'
   | '/demo-staff/login';
 
 export type StaffRole =

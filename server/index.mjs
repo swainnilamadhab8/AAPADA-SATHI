@@ -43,6 +43,7 @@ import {
 import {
   analyzeReportWithAiAssistant,
   isLegacyMisclassifiedPersonalReport,
+  sanitizeSuggestedCategoryForChannel,
 } from './staffAiAssistant.mjs';
 import { hashPassword, loadDb, saveDb, verifyPassword } from './store.mjs';
 
@@ -318,7 +319,16 @@ function buildStaffReportSummary(r, clusterMap) {
     aiPriority: priorityInfo.aiPriority,
     effectivePriority: priorityInfo.effectivePriority,
     staffPriorityOverride: priorityInfo.staffPriorityOverride,
-    aiAssistant: r.aiAssistant || null,
+    aiAssistant: r.aiAssistant
+      ? {
+          ...r.aiAssistant,
+          suggestedCategory: sanitizeSuggestedCategoryForChannel(
+            r.aiAssistant.suggestedCategory,
+            getReportSubmissionChannel(r),
+            r
+          ),
+        }
+      : null,
     legacyMisclassified: isLegacyMisclassifiedPersonalReport(r),
     personalLossDetails:
       getReportSubmissionChannel(r) === 'personal' ? r.personalLossDetails || null : null,
@@ -2950,7 +2960,16 @@ const server = http.createServer(async (req, res) => {
         ...sanitizeReportForStaffRole(report, staffSessionUser.role),
         submissionChannel: getReportSubmissionChannel(report),
         aiPriority: priorityInfo.aiPriority,
-        aiAssistant: report.aiAssistant,
+        aiAssistant: report.aiAssistant
+          ? {
+              ...report.aiAssistant,
+              suggestedCategory: sanitizeSuggestedCategoryForChannel(
+                report.aiAssistant.suggestedCategory,
+                getReportSubmissionChannel(report),
+                report
+              ),
+            }
+          : null,
         effectivePriority: priorityInfo.effectivePriority,
         staffPriorityOverride: priorityInfo.staffPriorityOverride,
         relatedCluster,
@@ -3248,7 +3267,16 @@ const server = http.createServer(async (req, res) => {
         guestContactAvailable: hasGuestContact(report),
         nextRequiredAction: deriveNextRequiredAction(report, deriveOwnershipStatus(report)),
         aiPriority: priorityInfo.aiPriority,
-        aiAssistant: report.aiAssistant,
+        aiAssistant: report.aiAssistant
+          ? {
+              ...report.aiAssistant,
+              suggestedCategory: sanitizeSuggestedCategoryForChannel(
+                report.aiAssistant.suggestedCategory,
+                getReportSubmissionChannel(report),
+                report
+              ),
+            }
+          : null,
         effectivePriority: priorityInfo.effectivePriority,
         staffPriorityOverride: priorityInfo.staffPriorityOverride,
         relatedCluster,

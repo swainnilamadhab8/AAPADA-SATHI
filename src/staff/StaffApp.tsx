@@ -21,9 +21,6 @@ const ReportsMonitoring = lazy(() =>
 const ReportDetailPage = lazy(() =>
   import('./pages/ReportDetailPage').then((m) => ({ default: m.ReportDetailPage }))
 );
-const ReliefApplicationsPage = lazy(() =>
-  import('./pages/ReliefApplicationsPage').then((m) => ({ default: m.ReliefApplicationsPage }))
-);
 const IncidentMapPage = lazy(() =>
   import('./pages/IncidentMapPage').then((m) => ({ default: m.IncidentMapPage }))
 );
@@ -148,17 +145,6 @@ export function StaffApp() {
                 moduleName="Priority Queue"
               >
                 <PriorityQueuePage />
-              </RequireStaffRoute>
-            }
-          />
-          <Route
-            path="/demo-staff/relief-applications"
-            element={
-              <RequireStaffRoute
-                route="/demo-staff/relief-applications"
-                moduleName="Relief Applications"
-              >
-                <ReliefApplicationsPage />
               </RequireStaffRoute>
             }
           />

@@ -51,7 +51,6 @@ export const DEMO_STAFF_ACCOUNTS: StaffRoleMeta[] = [
       '/demo-staff/reports',
       '/demo-staff/missing-persons',
       '/demo-staff/history',
-      '/demo-staff/relief-applications',
     ],
   },
 ];

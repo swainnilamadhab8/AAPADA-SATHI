@@ -201,6 +201,20 @@ function deriveNextAction(report, missing, channel, priorityLevel) {
     : 'Review submitted personal loss evidence and update case status.';
 }
 
+export function sanitizeSuggestedCategoryForChannel(rawCategory, channel, report) {
+  const val = String(rawCategory || '').trim().toLowerCase();
+  if (channel !== 'personal') {
+    return rawCategory || report.emergencyType || report.damageCategory || report.category || 'other';
+  }
+  const personalAllowed = ['house_shelter', 'crop_agriculture', 'livestock_poultry', 'missing_person'];
+  if (personalAllowed.includes(val)) return val;
+  if (val === 'building' || val.includes('house') || val.includes('shelter')) return 'house_shelter';
+  if (val.includes('crop') || val.includes('agri')) return 'crop_agriculture';
+  if (val.includes('livestock') || val.includes('poultry') || val.includes('animal')) return 'livestock_poultry';
+  if (val.includes('missing') || report.category === 'missing_person') return 'missing_person';
+  return 'Needs Manual Review (Legacy Category)';
+}
+
 function buildRuleFallbackAssistant(report, clusterCount = 1) {
   const channel = getReportSubmissionChannel(report);
   const rule = computeRulePriority(report, clusterCount);
@@ -239,7 +253,11 @@ function buildRuleFallbackAssistant(report, clusterCount = 1) {
     englishTranslation: hasOdia
       ? 'Automatic Odia-to-English translation is unavailable because Gemini AI is not connected. Please review the original Odia text.'
       : null,
-    suggestedCategory: report.emergencyType || report.damageCategory || report.category || 'other',
+    suggestedCategory: sanitizeSuggestedCategoryForChannel(
+      report.emergencyType || report.damageCategory || report.category || 'other',
+      channel,
+      report
+    ),
     extractedLocation: report.locationLabel || 'Not specified',
     missingInformation,
     suggestedPriority: rule.level,
@@ -277,7 +295,7 @@ export async function analyzeReportWithAiAssistant(report, clusterCount = 1) {
     '  "recommendedNextAction": "concrete next step for staff",',
     '  "confidence": 0.0 to 1.0',
     '}',
-    'Rules: Never claim an image is genuine or fake. Never downgrade trapped/medical/fire/electric emergencies. Be honest about missing info. For other_urgent emergencies, recommend one of the 8 citizen emergency categories (Trapped Person / Rescue, Fallen Tree / Blocked Road, Fallen Electric Pole, Fire / Gas Hazard, Medical Emergency, Flood, Lightning / Storm, Other Emergency).',
+    'Rules: Never claim an image is genuine or fake. Never downgrade trapped/medical/fire/electric emergencies. Be honest about missing info. For other_urgent emergencies, recommend one of the 8 citizen emergency categories (Trapped Person / Rescue, Fallen Tree / Blocked Road, Fallen Electric Pole, Fire / Gas Hazard, Medical Emergency, Flood, Lightning / Storm, Other Emergency). For personal channel reports, suggestedCategory MUST be ONLY one of: house_shelter, crop_agriculture, livestock_poultry, missing_person — NEVER recommend Fallen Electric Pole or emergency categories for personal reports.',
     `Channel: ${channel}`,
     `Category: ${report.emergencyType || report.category || 'unknown'} (${report.damageCategory || ''})`,
     `Location: ${report.locationLabel || 'Not provided'}`,
@@ -329,7 +347,11 @@ export async function analyzeReportWithAiAssistant(report, clusterCount = 1) {
       statusLabel: 'AI Report Assistant (Gemini)',
       summary: String(parsed.summary || fallback.summary),
       englishTranslation: parsed.englishTranslation ? String(parsed.englishTranslation) : fallback.englishTranslation,
-      suggestedCategory: String(parsed.suggestedCategory || fallback.suggestedCategory),
+      suggestedCategory: sanitizeSuggestedCategoryForChannel(
+        parsed.suggestedCategory || fallback.suggestedCategory,
+        channel,
+        report
+      ),
       extractedLocation: String(parsed.extractedLocation || fallback.extractedLocation),
       missingInformation: Array.isArray(parsed.missingInformation)
         ? parsed.missingInformation.map(String)
