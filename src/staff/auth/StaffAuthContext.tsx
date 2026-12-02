@@ -42,6 +42,16 @@ export function StaffAuthProvider({ children }: { children: React.ReactNode }) {
   );
 
   useEffect(() => {
+    const onSessionExpired = () => {
+      clearStaffSessionStorage();
+      setSession(null);
+      setSessionExpiredNotice(true);
+    };
+    window.addEventListener('odc:staff-session-expired', onSessionExpired);
+    return () => window.removeEventListener('odc:staff-session-expired', onSessionExpired);
+  }, []);
+
+  useEffect(() => {
     if (!initial.session) {
       setCheckingSession(false);
       return;

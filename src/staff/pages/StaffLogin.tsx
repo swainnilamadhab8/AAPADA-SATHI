@@ -9,7 +9,7 @@ import {
   ShieldCheck,
   UserCheck,
 } from 'lucide-react';
-import { Navigate, useNavigate } from 'react-router-dom';
+import { Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { useStaffAuth } from '../auth/StaffAuthContext';
 import {
   DEMO_STAFF_LOGIN_ACCOUNTS,
@@ -22,12 +22,19 @@ import '../styles/staff.css';
 export function StaffLogin() {
   const {
     isAuthenticated,
+    checkingSession,
     sessionExpiredNotice,
     clearSessionExpiredNotice,
     loginWithCredentials,
     loginWithPrototypeRole,
   } = useStaffAuth();
   const navigate = useNavigate();
+  const location = useLocation();
+  const rawReturnTo = new URLSearchParams(location.search).get('returnTo') || '';
+  const safeReturnTo =
+    rawReturnTo.startsWith('/demo-staff') && !rawReturnTo.startsWith('/demo-staff/login')
+      ? rawReturnTo
+      : '/demo-staff';
 
   const [staffId, setStaffId] = useState(() => readRememberedStaffId());
   const [password, setPassword] = useState('');
@@ -46,8 +53,16 @@ export function StaffLogin() {
     }
   }, [sessionExpiredNotice, clearSessionExpiredNotice]);
 
+  if (checkingSession) {
+    return (
+      <div className="min-h-dvh bg-slate-50 flex items-center justify-center p-6">
+        <div className="text-sm font-semibold text-slate-600">Verifying staff session...</div>
+      </div>
+    );
+  }
+
   if (isAuthenticated && !successMsg) {
-    return <Navigate to="/demo-staff" replace />;
+    return <Navigate to={safeReturnTo} replace />;
   }
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -69,7 +84,7 @@ export function StaffLogin() {
       `Signed in as ${result.session.displayName} (${getStaffRoleLabel(result.session.role)}). Opening portal...`
     );
     setTimeout(() => {
-      navigate('/demo-staff', { replace: true });
+      navigate(safeReturnTo, { replace: true });
     }, 200);
   };
 
@@ -88,7 +103,7 @@ export function StaffLogin() {
       `Signed in as ${result.session.displayName} (${getStaffRoleLabel(result.session.role)}). Opening portal...`
     );
     setTimeout(() => {
-      navigate('/demo-staff', { replace: true });
+      navigate(safeReturnTo, { replace: true });
     }, 200);
   };
 

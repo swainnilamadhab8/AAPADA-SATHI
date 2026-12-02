@@ -1,6 +1,6 @@
 import React, { Suspense, lazy } from 'react';
 import { ShieldAlert } from 'lucide-react';
-import { Navigate, Route, Routes, useNavigate } from 'react-router-dom';
+import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { StaffAuthProvider, useStaffAuth } from './auth/StaffAuthContext';
 import { StaffLayout } from './layouts/StaffLayout';
 import { getStaffRoleLabel } from './services/staffAuthService';
@@ -88,13 +88,19 @@ function RequireStaffRoute({
   children: React.ReactNode;
 }) {
   const { isAuthenticated, checkingSession, canAccessRoute } = useStaffAuth();
+  const location = useLocation();
 
   if (checkingSession) {
     return <StaffLoadingFallback />;
   }
 
   if (!isAuthenticated) {
-    return <Navigate to="/demo-staff/login" replace />;
+    const target = `${location.pathname}${location.search}`;
+    const loginPath =
+      target && target !== '/demo-staff' && target !== '/demo-staff/'
+        ? `/demo-staff/login?returnTo=${encodeURIComponent(target)}`
+        : '/demo-staff/login';
+    return <Navigate to={loginPath} replace />;
   }
 
   if (!canAccessRoute(route)) {

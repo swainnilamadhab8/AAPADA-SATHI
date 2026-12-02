@@ -482,7 +482,15 @@ async function fetchWithTimeout(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    return await fetch(url, { ...init, signal: controller.signal });
+    const res = await fetch(url, { ...init, signal: controller.signal });
+    if (
+      res.status === 401 &&
+      typeof window !== 'undefined' &&
+      !url.includes('/api/staff/auth/login')
+    ) {
+      window.dispatchEvent(new Event('odc:staff-session-expired'));
+    }
+    return res;
   } finally {
     clearTimeout(timer);
   }
