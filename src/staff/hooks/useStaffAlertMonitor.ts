@@ -183,7 +183,7 @@ export function useStaffAlertMonitor(role?: StaffRole | null) {
     );
     setUnacknowledged(pendingUnack);
 
-    if (newlyArrived.length > 0) {
+    if (newlyArrived.length > 0 && role === 'Operations Officer') {
       const hasCritical = newlyArrived.some((r) => r.effectivePriority === 'critical');
       void triggerSound(hasCritical);
     }

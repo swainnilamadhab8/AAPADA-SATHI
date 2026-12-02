@@ -6,6 +6,7 @@ import {
   ChevronLeft,
   ChevronRight,
   ClipboardList,
+  HandCoins,
   Home,
   LogOut,
   MapPin,
@@ -70,6 +71,12 @@ export const STAFF_NAV_ITEMS: NavItem[] = [
     to: '/demo-staff/missing-persons',
     label: 'Missing People Cases',
     icon: UserSearch,
+    roleOnly: 'Administrator',
+  },
+  {
+    to: '/demo-staff/relief-applications',
+    label: 'Relief Applications',
+    icon: HandCoins,
     roleOnly: 'Administrator',
   },
   {

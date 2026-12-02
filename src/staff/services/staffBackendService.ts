@@ -259,6 +259,7 @@ export interface BackendStaffReportSummary {
   aiPriority?: StaffPriorityInfo;
   aiAssistant?: StaffAiAssistant | null;
   effectivePriority?: 'critical' | 'high' | 'medium' | 'normal';
+  canManage?: boolean;
   staffPriorityOverride?: StaffPriorityOverride | null;
   clusterId?: string | null;
   clusterSize?: number;
@@ -1500,6 +1501,46 @@ export function formatBackendStatus(status: string): string {
       return 'Rejected';
     default:
       return status.replace(/_/g, ' ');
+  }
+}
+
+export interface UnifiedOverviewMetrics {
+  total: number;
+  critical: number;
+  high: number;
+  medium: number;
+  low: number;
+  awaitingReview: number;
+  underVerification: number;
+  resolved: number;
+}
+
+export async function fetchUnifiedStaffOverview(): Promise<
+  | { ok: true; metrics: UnifiedOverviewMetrics; reports: BackendStaffReportSummary[] }
+  | { ok: false; status: number; error: string }
+> {
+  const baseUrl = getStaffApiBaseUrl();
+  if (!baseUrl) return { ok: false, status: 0, error: 'Backend URL is not configured.' };
+  try {
+    const res = await fetch(`${baseUrl}/api/staff/unified-overview`, {
+      credentials: 'include',
+      headers: { Accept: 'application/json' },
+    });
+    if (!res.ok) {
+      const body = (await res.json().catch(() => ({}))) as { error?: string };
+      return { ok: false, status: res.status, error: body.error || `Failed (${res.status})` };
+    }
+    const data = (await res.json()) as {
+      metrics: UnifiedOverviewMetrics;
+      reports: BackendStaffReportSummary[];
+    };
+    return {
+      ok: true,
+      metrics: data.metrics,
+      reports: Array.isArray(data.reports) ? data.reports : [],
+    };
+  } catch {
+    return { ok: false, status: 0, error: 'Network error while loading unified overview.' };
   }
 }
 

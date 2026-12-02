@@ -101,6 +101,13 @@ export function computeRulePriority(report, clusterSize = 1) {
   const isSelectedElectric = emergencyType === 'electric_hazard' || damageCategory === 'electric_pole';
   const isSelectedLightning = emergencyType === 'lightning_storm';
   const isSelectedRoadBlocked = emergencyType === 'road_blocked' || damageCategory === 'tree' || damageCategory === 'road';
+  const isPersonalLossMedium =
+    damageCategory === 'house_shelter' ||
+    damageCategory === 'crop_agriculture' ||
+    damageCategory === 'livestock_poultry' ||
+    category === 'house_shelter' ||
+    category === 'crop_agriculture' ||
+    category === 'livestock_poultry';
 
   const hasMedicalCritical =
     isSelectedMedical ||
@@ -265,21 +272,33 @@ export function computeRulePriority(report, clusterSize = 1) {
     };
   }
 
-  if (isSelectedRoadBlocked || emergencyType === 'other_urgent') {
+  if (isSelectedRoadBlocked || emergencyType === 'other_urgent' || isPersonalLossMedium) {
     const explanation = isSelectedRoadBlocked
       ? 'Fallen tree or road obstruction reported without immediate life danger.'
-      : 'Emergency report submitted; review details and verify local impact.';
+      : isPersonalLossMedium
+        ? 'Personal disaster loss report (house, crop, or livestock) requiring officer verification.'
+        : 'Emergency report submitted; review details and verify local impact.';
     return {
       level: 'medium',
       priority: 'MEDIUM',
       reason: explanation,
       explanation,
-      urgencyIndicators: isSelectedRoadBlocked ? ['Road obstruction reported'] : ['Requires staff verification'],
+      urgencyIndicators: isSelectedRoadBlocked
+        ? ['Road obstruction reported']
+        : isPersonalLossMedium
+          ? ['Personal loss verification']
+          : ['Requires staff verification'],
       requiresHumanReview: true,
       insufficientInformation: false,
       summary: `${report.title || 'Citizen report'}: ${explanation}`,
       confidence: null,
-      factors: [isSelectedRoadBlocked ? 'road_blocked' : 'other_urgent'],
+      factors: [
+        isSelectedRoadBlocked
+          ? 'road_blocked'
+          : isPersonalLossMedium
+            ? 'personal_loss_report'
+            : 'other_urgent',
+      ],
       source: 'rules',
       sourceLabel: 'Rule-based assessment',
       evaluatedAt: nowIso,

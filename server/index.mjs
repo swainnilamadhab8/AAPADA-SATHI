@@ -2383,6 +2383,57 @@ const server = http.createServer(async (req, res) => {
       });
     }
 
+    if (req.method === 'GET' && pathname === '/api/staff/unified-overview') {
+      if (!staffSessionUser) return sendJson(req, res, 401, { error: 'Unauthorized' });
+      const allReports = (db.reports || []).filter((r) => r && r.category !== 'relief');
+      const clusters = computeIncidentClusters(allReports);
+      const clusterMap = new Map();
+      for (const cl of clusters) {
+        for (const rid of cl.reportIds) clusterMap.set(rid, cl);
+      }
+      const items = sortReportsByPriority(
+        allReports.map((r) => {
+          const summary = buildStaffReportSummary(r, clusterMap);
+          const canManage = isReportAllowedForStaffRole(r, staffSessionUser.role);
+          const channel = getReportSubmissionChannel(r);
+          // Protect sensitive personal information when viewed in overview by Staff 1
+          const safeTitle =
+            !canManage && channel === 'personal' && r.category === 'missing_person'
+              ? 'Missing Person Case (Restricted Personal Details)'
+              : summary.title;
+          const safeDesc = !canManage && channel === 'personal' ? undefined : summary.description;
+          return {
+            ...summary,
+            title: safeTitle,
+            description: safeDesc,
+            missingPersonMasked: !canManage ? null : summary.missingPersonMasked,
+            canManage,
+          };
+        })
+      );
+
+      const metrics = {
+        total: items.length,
+        critical: items.filter((r) => r.effectivePriority === 'critical').length,
+        high: items.filter((r) => r.effectivePriority === 'high').length,
+        medium: items.filter((r) => r.effectivePriority === 'medium').length,
+        low: items.filter((r) => (r.effectivePriority || 'normal') === 'normal').length,
+        awaitingReview: items.filter((r) =>
+          ['submitted', 'received', 'forwarded'].includes(r.status)
+        ).length,
+        underVerification: items.filter((r) =>
+          ['under_review', 'info_required', 'field_verification_required', 'verified', 'in_progress', 'action_taken'].includes(r.status)
+        ).length,
+        resolved: items.filter((r) => r.status === 'resolved').length,
+      };
+
+      return sendJson(req, res, 200, {
+        role: staffSessionUser.role,
+        metrics,
+        reports: items,
+      });
+    }
+
     if (req.method === 'GET' && pathname === '/api/staff/reports') {
       if (!staffSessionUser) return sendJson(req, res, 401, { error: 'Unauthorized' });
       const allowedReports = (db.reports || []).filter((r) =>
