@@ -262,11 +262,53 @@ export function ReportDetailPage() {
                   </div>
                 )}
 
-                {!isGuestOfficer && report.fullName && (
+                {!isGuestOfficer && (report.fullName || report.personalLossDetails || report.district) && (
                   <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs text-slate-800 space-y-1">
                     <p className="font-bold text-slate-900">Citizen Submitted Details</p>
+                    {report.fullName && (
+                      <p>
+                        <strong>Name:</strong> {report.fullName}
+                      </p>
+                    )}
+                    {(report.district || report.personalLossDetails?.district) && (
+                      <p>
+                        <strong>Address:</strong>{' '}
+                        {[
+                          report.village || report.personalLossDetails?.village,
+                          report.gramPanchayat || report.personalLossDetails?.gramPanchayat,
+                          report.block || report.personalLossDetails?.block,
+                          report.district || report.personalLossDetails?.district,
+                        ]
+                          .filter(Boolean)
+                          .join(', ')}
+                      </p>
+                    )}
+                    {report.personalLossDetails?.subType && (
+                      <p>
+                        <strong>Loss Sub-Type:</strong> {report.personalLossDetails.subType}
+                      </p>
+                    )}
+                    {report.personalLossDetails?.estimatedArea && (
+                      <p>
+                        <strong>Estimated Affected Area:</strong>{' '}
+                        {report.personalLossDetails.estimatedArea}
+                      </p>
+                    )}
+                    {report.personalLossDetails?.animalCount && (
+                      <p>
+                        <strong>Animals Affected:</strong> {report.personalLossDetails.animalCount}
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                {report.legacyMisclassified && (
+                  <div className="rounded-xl border border-amber-300 bg-amber-50 p-3.5 text-xs text-amber-950 space-y-1">
+                    <p className="font-bold">Legacy Record — Flagged for Manual Review</p>
                     <p>
-                      <strong>Name:</strong> {report.fullName}
+                      This authenticated record uses a legacy category (
+                      {formatBackendCategory(report.damageCategory || report.category)}). Original
+                      citizen details and evidence are preserved unchanged for manual officer review.
                     </p>
                   </div>
                 )}
@@ -383,15 +425,90 @@ export function ReportDetailPage() {
                       </div>
                     )}
 
-                    <div className="rounded-xl bg-white border border-slate-200 p-3 space-y-1">
-                      <p className="font-bold text-slate-900">Evidence Observations &amp; Next Action</p>
-                      <ul className="list-disc pl-4 space-y-0.5 text-slate-700">
+                    <div className="rounded-xl bg-white border border-slate-200 p-3 space-y-2">
+                      <p className="font-bold text-slate-900">
+                        AI Evidence Verification Assistant (Advisory Only)
+                      </p>
+
+                      {report.aiAssistant.evidenceVerificationSummary && (
+                        <>
+                          {report.aiAssistant.evidenceVerificationSummary.evidenceStates.length > 0 && (
+                            <div className="flex flex-wrap gap-1.5">
+                              {report.aiAssistant.evidenceVerificationSummary.evidenceStates.map((st) => {
+                                const isWarn =
+                                  st.includes('mismatch') ||
+                                  st.includes('unavailable') ||
+                                  st.includes('missing') ||
+                                  st.includes('Manual');
+                                return (
+                                  <span
+                                    key={st}
+                                    className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold border ${
+                                      st === 'Evidence appears relevant'
+                                        ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                                        : isWarn
+                                          ? 'bg-amber-50 border-amber-200 text-amber-950'
+                                          : 'bg-slate-100 border-slate-200 text-slate-800'
+                                    }`}
+                                  >
+                                    {st}
+                                  </span>
+                                );
+                              })}
+                            </div>
+                          )}
+
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 text-slate-700">
+                            <div>
+                              <strong>Image Relevance:</strong>{' '}
+                              {report.aiAssistant.evidenceVerificationSummary.imageRelevance === 'relevant'
+                                ? 'Evidence appears relevant'
+                                : report.aiAssistant.evidenceVerificationSummary.imageRelevance === 'mismatch'
+                                  ? 'Possible category mismatch'
+                                  : report.aiAssistant.evidenceVerificationSummary.imageRelevance === 'uncertain'
+                                    ? 'Manual verification required'
+                                    : 'Not analyzed by vision model'}
+                            </div>
+                            <div>
+                              <strong>Supporting Evidence:</strong>{' '}
+                              {report.aiAssistant.evidenceVerificationSummary.supportingDocumentStatus}
+                            </div>
+                            <div>
+                              <strong>Extracted EXIF GPS:</strong>{' '}
+                              {report.aiAssistant.evidenceVerificationSummary.extractedGps.gpsDetected
+                                ? `${report.aiAssistant.evidenceVerificationSummary.extractedGps.latitude?.toFixed(5)}, ${report.aiAssistant.evidenceVerificationSummary.extractedGps.longitude?.toFixed(5)}`
+                                : 'GPS metadata unavailable in image'}
+                            </div>
+                            <div>
+                              <strong>Location Comparison:</strong>{' '}
+                              {report.aiAssistant.evidenceVerificationSummary.locationComparison.distanceLabel
+                                ? `${report.aiAssistant.evidenceVerificationSummary.locationComparison.status} (${report.aiAssistant.evidenceVerificationSummary.locationComparison.distanceLabel})`
+                                : report.aiAssistant.evidenceVerificationSummary.locationComparison.status}
+                            </div>
+                            {report.aiAssistant.evidenceVerificationSummary.extractedGps.capturedAt && (
+                              <div>
+                                <strong>Capture Timestamp:</strong>{' '}
+                                {report.aiAssistant.evidenceVerificationSummary.extractedGps.capturedAt}
+                              </div>
+                            )}
+                            {report.aiAssistant.evidenceVerificationSummary.duplicateCheck.isDuplicate && (
+                              <div className="text-amber-900 font-semibold">
+                                <strong>Duplicate Image Alert:</strong> Matches{' '}
+                                {report.aiAssistant.evidenceVerificationSummary.duplicateCheck.matchedReferenceId ||
+                                  'recent submission'}
+                              </div>
+                            )}
+                          </div>
+                        </>
+                      )}
+
+                      <ul className="list-disc pl-4 space-y-0.5 text-slate-700 pt-1">
                         {report.aiAssistant.evidenceObservations.map((obs) => (
                           <li key={obs}>{obs}</li>
                         ))}
                       </ul>
                       <p className="pt-1 text-blue-900">
-                        <strong>Recommended Next Action:</strong>{' '}
+                        <strong>AI Recommendation:</strong>{' '}
                         {report.aiAssistant.recommendedNextAction}
                       </p>
                       {typeof report.aiAssistant.confidence === 'number' && (

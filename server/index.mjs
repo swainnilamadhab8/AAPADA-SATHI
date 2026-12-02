@@ -40,7 +40,10 @@ import {
   isResolvedStatus,
   sortReportsByPriority,
 } from './staffPriorityEngine.mjs';
-import { analyzeReportWithAiAssistant } from './staffAiAssistant.mjs';
+import {
+  analyzeReportWithAiAssistant,
+  isLegacyMisclassifiedPersonalReport,
+} from './staffAiAssistant.mjs';
 import { hashPassword, loadDb, saveDb, verifyPassword } from './store.mjs';
 
 const mockAadhaarOtpStore = new Map();
@@ -226,6 +229,9 @@ function buildStaffReportSummary(r, clusterMap) {
     effectivePriority: priorityInfo.effectivePriority,
     staffPriorityOverride: priorityInfo.staffPriorityOverride,
     aiAssistant: r.aiAssistant || null,
+    legacyMisclassified: isLegacyMisclassifiedPersonalReport(r),
+    personalLossDetails:
+      getReportSubmissionChannel(r) === 'personal' ? r.personalLossDetails || null : null,
     clusterId: cluster ? cluster.clusterId : null,
     clusterSize: cluster ? cluster.reportCount : 1,
     clusterTitle: cluster ? cluster.title : null,
@@ -3128,7 +3134,7 @@ const server = http.createServer(async (req, res) => {
         report,
         relatedCluster ? relatedCluster.reportCount : 1
       );
-      if (!report.aiAssistant) {
+      if (!report.aiAssistant || !report.aiAssistant.evidenceVerificationSummary) {
         report.aiAssistant = await analyzeReportWithAiAssistant(
           report,
           relatedCluster ? relatedCluster.reportCount : 1
@@ -3139,6 +3145,9 @@ const server = http.createServer(async (req, res) => {
       return sendJson(req, res, 200, {
         ...sanitized,
         submissionChannel: getReportSubmissionChannel(report),
+        legacyMisclassified: isLegacyMisclassifiedPersonalReport(report),
+        personalLossDetails:
+          staffSessionUser.role === 'Administrator' ? report.personalLossDetails || null : null,
         ownershipStatus: deriveOwnershipStatus(report),
         assignment: report.assignment || null,
         escalation: report.escalation || null,

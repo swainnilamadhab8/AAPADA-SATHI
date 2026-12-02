@@ -103,7 +103,18 @@ function sanitizeVisionResult(raw, selectedCategory) {
   const matchValues = ['match', 'mismatch', 'uncertain'];
   const relevanceValues = ['relevant', 'not_relevant', 'uncertain'];
   const recValues = ['accept', 'retake_photo', 'manual_review'];
-  const catValues = ['tree', 'electric_pole', 'building', 'road', 'drainage', 'public_property', 'other'];
+  const catValues = [
+    'house_shelter',
+    'crop_agriculture',
+    'livestock_poultry',
+    'tree',
+    'electric_pole',
+    'building',
+    'road',
+    'drainage',
+    'public_property',
+    'other',
+  ];
   const sevValues = ['low', 'medium', 'high', 'critical'];
   const aiGenValues = ['likely_original_camera_photo', 'possible_ai_generated', 'inconclusive'];
 
@@ -205,7 +216,7 @@ Return ONLY valid JSON with these exact keys:
   "confidence": 0.0,
   "reason": "1 concise plain-English sentence explaining what is seen and why it matches or does not match",
   "recommendation": "accept | retake_photo | manual_review",
-  "detectedCategory": "tree | electric_pole | building | road | drainage | public_property | other",
+  "detectedCategory": "house_shelter | crop_agriculture | livestock_poultry | tree | electric_pole | building | road | drainage | public_property | other",
   "severity": "low | medium | high | critical",
   "aiGenerationAssessment": "likely_original_camera_photo | possible_ai_generated | inconclusive",
   "aiGenerationConfidence": 0.0,

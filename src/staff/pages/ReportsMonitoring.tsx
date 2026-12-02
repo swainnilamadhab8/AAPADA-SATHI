@@ -54,19 +54,43 @@ export function ReportsMonitoring() {
   }, [loadData]);
 
   const categories = useMemo(() => {
+    if (!isGuestOfficer) {
+      return [
+        { value: 'house_shelter', label: 'House & Shelter Damage' },
+        { value: 'crop_agriculture', label: 'Crop & Agriculture Damage' },
+        { value: 'livestock_poultry', label: 'Livestock & Poultry Loss' },
+        { value: 'missing_person', label: 'Missing People Report' },
+        { value: 'legacy_review', label: 'Legacy / Needs Manual Review' },
+      ];
+    }
     const set = new Set<string>();
     for (const r of reports) {
       const cat = r.emergencyType || r.damageCategory || r.category;
       if (cat) set.add(String(cat));
     }
-    return Array.from(set);
-  }, [reports]);
+    return Array.from(set).map((cat) => ({
+      value: cat,
+      label: formatBackendCategory(cat),
+    }));
+  }, [isGuestOfficer, reports]);
 
   const filteredReports = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const list = reports.filter((r) => {
-      const cat = String(r.emergencyType || r.damageCategory || r.category || '');
-      if (categoryFilter !== 'all' && cat !== categoryFilter) return false;
+      const cat = String(r.emergencyType || r.damageCategory || r.category || '').toLowerCase();
+      if (categoryFilter !== 'all') {
+        if (!isGuestOfficer) {
+          if (categoryFilter === 'house_shelter') {
+            if (cat !== 'house_shelter' && cat !== 'building') return false;
+          } else if (categoryFilter === 'legacy_review') {
+            if (!r.legacyMisclassified) return false;
+          } else if (cat !== categoryFilter) {
+            return false;
+          }
+        } else if (cat !== categoryFilter) {
+          return false;
+        }
+      }
       if (priorityFilter !== 'all' && (r.effectivePriority || 'normal') !== priorityFilter) {
         return false;
       }
@@ -146,8 +170,8 @@ export function ReportsMonitoring() {
             >
               <option value="all">All Categories</option>
               {categories.map((cat) => (
-                <option key={cat} value={cat}>
-                  {formatBackendCategory(cat)}
+                <option key={cat.value} value={cat.value}>
+                  {cat.label}
                 </option>
               ))}
             </select>
@@ -245,6 +269,11 @@ export function ReportsMonitoring() {
                           ? 'AI Suggested'
                           : 'Rule Fallback'}
                       </span>
+                      {rep.legacyMisclassified && (
+                        <span className="rounded-full bg-amber-100 border border-amber-300 px-2 py-0.5 text-[11px] font-bold text-amber-950">
+                          Legacy Record — Manual Review
+                        </span>
+                      )}
                     </div>
 
                     <h3 className="text-base font-bold text-slate-900 leading-snug">

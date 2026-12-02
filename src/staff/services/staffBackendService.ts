@@ -67,6 +67,37 @@ export interface StaffOperationsSummary {
   resolvedToday: number;
 }
 
+export interface EvidenceVerificationSummary {
+  legacyMisclassified?: boolean;
+  evidenceStates: string[];
+  imageRelevance: 'relevant' | 'mismatch' | 'uncertain' | 'not_analyzed';
+  aiImageSummary?: string | null;
+  visibleObjects?: string | null;
+  extractedGps: {
+    gpsStatus: string;
+    gpsDetected: boolean;
+    latitude: number | null;
+    longitude: number | null;
+    capturedAt: string | null;
+    deviceGpsFallback?: {
+      latitude: number;
+      longitude: number;
+      accuracyMeters?: number | null;
+      source?: string;
+    } | null;
+  };
+  locationComparison: {
+    status: string;
+    distanceMeters: number | null;
+    distanceLabel: string | null;
+  };
+  duplicateCheck: {
+    isDuplicate: boolean;
+    matchedReferenceId?: string | null;
+  };
+  supportingDocumentStatus: string;
+}
+
 export interface StaffAiAssistant {
   available: boolean;
   source: 'gemini' | 'rules' | 'unavailable';
@@ -81,6 +112,7 @@ export interface StaffAiAssistant {
   recommendedRole: 'Operations Officer' | 'Administrator' | 'Manual Review';
   routingReason: string;
   evidenceObservations: string[];
+  evidenceVerificationSummary?: EvidenceVerificationSummary | null;
   recommendedNextAction: string;
   confidence?: number | null;
   analyzedAt?: string;
@@ -231,6 +263,17 @@ export interface BackendStaffReportSummary {
   } | null;
   nextRequiredAction?: string;
   guestContactAvailable?: boolean;
+  legacyMisclassified?: boolean;
+  personalLossDetails?: {
+    lossDomain?: string;
+    subType?: string;
+    district?: string;
+    block?: string;
+    gramPanchayat?: string;
+    village?: string;
+    estimatedArea?: string;
+    animalCount?: string;
+  } | null;
   category: string;
   emergencyType?: string | null;
   damageCategory?: string;
@@ -304,6 +347,17 @@ export interface BackendStaffReportDetail {
   ownerId?: string;
   isDemoData?: boolean;
   submissionChannel?: 'guest' | 'personal';
+  legacyMisclassified?: boolean;
+  personalLossDetails?: {
+    lossDomain?: string;
+    subType?: string;
+    district?: string;
+    block?: string;
+    gramPanchayat?: string;
+    village?: string;
+    estimatedArea?: string;
+    animalCount?: string;
+  } | null;
   assignedQueueRole?: string | null;
   handedOverFrom?: string | null;
   escalatedToBoth?: boolean;

@@ -7,6 +7,122 @@ function containsOdiaScript(text) {
   return /[\u0B00-\u0B7F]/.test(String(text || ''));
 }
 
+const VALID_PERSONAL_CATEGORIES = new Set([
+  'house_shelter',
+  'crop_agriculture',
+  'livestock_poultry',
+  'missing_person',
+  'building',
+]);
+
+export function isLegacyMisclassifiedPersonalReport(report) {
+  if (!report) return false;
+  const channel = getReportSubmissionChannel(report);
+  if (channel !== 'personal') return false;
+  const cat = String(report.damageCategory || report.category || '').toLowerCase();
+  return !VALID_PERSONAL_CATEGORIES.has(cat);
+}
+
+function buildEvidenceVerificationSummary(report, missingInformation) {
+  const channel = getReportSubmissionChannel(report);
+  const category = String(report.category || '').toLowerCase();
+  const hasPhotos = Array.isArray(report.evidence) && report.evidence.length > 0;
+  const ev = report.evidenceVerification || {};
+  const exif = ev.exif || null;
+  const locCmp = ev.locationComparison || null;
+  const aiAnalysis = ev.aiAnalysis || null;
+  const dup = ev.duplicateInfo || null;
+  const photoMeta = report.personalLossDetails?.photoEvidenceMeta || null;
+
+  const states = [];
+  let imageRelevance = 'not_analyzed';
+  if (aiAnalysis?.available) {
+    if (aiAnalysis.relevant === true) {
+      imageRelevance = 'relevant';
+      states.push('Evidence appears relevant');
+    } else if (aiAnalysis.relevant === false) {
+      imageRelevance = 'mismatch';
+      states.push('Possible category mismatch');
+    } else {
+      imageRelevance = 'uncertain';
+      states.push('Manual verification required');
+    }
+  } else if (hasPhotos) {
+    states.push('Manual verification required');
+  }
+
+  if (locCmp?.status === 'GPS_MISMATCH') {
+    states.push('Location mismatch requires review');
+  }
+
+  const exifGpsFound = Boolean(
+    exif?.gpsDetected && typeof exif.latitude === 'number' && typeof exif.longitude === 'number'
+  );
+  if (hasPhotos && !exifGpsFound) {
+    states.push('GPS metadata unavailable');
+  }
+
+  if (category !== 'missing_person' && (!hasPhotos || missingInformation.length > 0)) {
+    if (!hasPhotos) states.push('Supporting evidence missing');
+    if (missingInformation.length > 0 && !states.includes('Manual verification required')) {
+      states.push('Manual verification required');
+    }
+  }
+
+  if (dup?.isDuplicate || dup?.possibleDuplicate) {
+    if (!states.includes('Manual verification required')) {
+      states.push('Manual verification required');
+    }
+  }
+
+  const pld = report.personalLossDetails || null;
+  const supportingDocumentStatus =
+    category === 'missing_person'
+      ? hasPhotos
+        ? 'Optional person photograph attached for private reconnection review.'
+        : 'No photograph attached (optional for missing-person reports).'
+      : hasPhotos
+        ? `${report.evidence.length} damage photograph(s) attached${
+            pld?.estimatedArea ? ` • Area: ${pld.estimatedArea}` : ''
+          }${pld?.animalCount ? ` • Animals: ${pld.animalCount}` : ''}.`
+        : 'Required damage photograph is missing.';
+
+  return {
+    legacyMisclassified: isLegacyMisclassifiedPersonalReport(report),
+    evidenceStates: Array.from(new Set(states)),
+    imageRelevance,
+    aiImageSummary: aiAnalysis?.message || null,
+    visibleObjects: aiAnalysis?.visibleObjects || null,
+    extractedGps: {
+      gpsStatus: exif?.gpsStatus || (exifGpsFound ? 'GPS_FOUND' : 'GPS_NOT_FOUND'),
+      gpsDetected: exifGpsFound,
+      latitude: exifGpsFound ? exif.latitude : null,
+      longitude: exifGpsFound ? exif.longitude : null,
+      capturedAt: exif?.capturedAt || photoMeta?.capturedAt || null,
+      deviceGpsFallback:
+        !exifGpsFound && typeof photoMeta?.latitude === 'number' && typeof photoMeta?.longitude === 'number'
+          ? {
+              latitude: photoMeta.latitude,
+              longitude: photoMeta.longitude,
+              accuracyMeters: photoMeta.gpsAccuracyMeters ?? null,
+              source: photoMeta.gpsSource || 'browser_geolocation',
+            }
+          : null,
+    },
+    locationComparison: {
+      status: locCmp?.status || (exifGpsFound ? 'MANUAL_REVIEW' : 'GPS_UNAVAILABLE'),
+      distanceMeters: typeof locCmp?.distanceMeters === 'number' ? locCmp.distanceMeters : null,
+      distanceLabel: locCmp?.distanceLabel || null,
+    },
+    duplicateCheck: {
+      isDuplicate: Boolean(dup?.isDuplicate || dup?.possibleDuplicate),
+      matchedReferenceId: dup?.matchedReferenceId || null,
+    },
+    supportingDocumentStatus,
+    channel,
+  };
+}
+
 function buildMissingInfoList(report) {
   const missing = [];
   const desc = String(report.description || '').trim();
@@ -113,6 +229,8 @@ function buildRuleFallbackAssistant(report, clusterCount = 1) {
         : rawDesc
     : 'No text description provided by citizen.';
 
+  const evidenceVerificationSummary = buildEvidenceVerificationSummary(report, missingInformation);
+
   return {
     available: false,
     source: 'rules',
@@ -129,6 +247,7 @@ function buildRuleFallbackAssistant(report, clusterCount = 1) {
     recommendedRole,
     routingReason,
     evidenceObservations,
+    evidenceVerificationSummary,
     recommendedNextAction: deriveNextAction(report, missingInformation, channel, rule.level),
     confidence: null,
     analyzedAt: new Date().toISOString(),
