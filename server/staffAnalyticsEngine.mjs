@@ -1,3 +1,4 @@
+import { callGroqChat, isGroqConfigured } from './groqClient.mjs';
 import {
   PRIORITY_RANK,
   getEffectivePriority,
@@ -330,10 +331,6 @@ export function computeSituationOverview(
 }
 
 export async function generateAiSituationBrief(snapshot) {
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
-  if (!apiKey) {
-    return { available: false, bullets: [], generatedAt: new Date().toISOString() };
-  }
   if (!snapshot || snapshot.summaryCards?.totalReports === 0) {
     return {
       available: true,
@@ -357,18 +354,53 @@ export async function generateAiSituationBrief(snapshot) {
     shelterOverview: snapshot.shelterOverview,
   };
 
+  const prompt = [
+    'You are summarizing citizen-submitted disaster reports for district staff.',
+    'Use ONLY the exact numbers and facts in the JSON snapshot below.',
+    'Do NOT invent incidents, locations, casualties, weather, or official relief approvals.',
+    'Do NOT include any personal citizen names or contacts.',
+    'Return JSON: {"bullets":["short plain-language bullet 1", "..."]} with 3 to 5 concise bullets.',
+    JSON.stringify(anonymizedPayload),
+  ].join('\n');
+
+  // 1. Primary for Staff AI: Groq
+  if (isGroqConfigured()) {
+    const groqRes = await callGroqChat({
+      messages: [{ role: 'user', content: prompt }],
+      temperature: 0.2,
+      maxTokens: 800,
+      timeoutMs: 12000,
+      jsonMode: true,
+    });
+    if (groqRes.ok) {
+      try {
+        const parsed = JSON.parse(groqRes.content);
+        const bullets = Array.isArray(parsed?.bullets)
+          ? parsed.bullets.map((b) => String(b).trim()).filter(Boolean).slice(0, 6)
+          : [];
+        if (bullets.length) {
+          return {
+            available: true,
+            bullets,
+            generatedAt: new Date().toISOString(),
+            label: 'AI summary of citizen reports',
+          };
+        }
+      } catch {
+        // Fall through to Gemini fallback
+      }
+    }
+  }
+
+  // 2. Fallback: Gemini
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!apiKey) {
+    return { available: false, bullets: [], generatedAt: new Date().toISOString() };
+  }
+
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 12000);
   try {
-    const prompt = [
-      'You are summarizing citizen-submitted disaster reports for district staff.',
-      'Use ONLY the exact numbers and facts in the JSON snapshot below.',
-      'Do NOT invent incidents, locations, casualties, weather, or official relief approvals.',
-      'Do NOT include any personal citizen names or contacts.',
-      'Return JSON: {"bullets":["short plain-language bullet 1", "..."]} with 3 to 5 concise bullets.',
-      JSON.stringify(anonymizedPayload),
-    ].join('\n');
-
     const res = await fetch(
       `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(GEMINI_BRIEF_MODEL)}:generateContent`,
       {

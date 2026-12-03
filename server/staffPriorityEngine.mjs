@@ -1,3 +1,5 @@
+import { callGroqChat, isGroqConfigured } from './groqClient.mjs';
+
 const GEMINI_PRIORITY_MODEL = process.env.GEMINI_PRIORITY_MODEL || process.env.GEMINI_CHAT_MODEL || 'gemini-3.5-flash-lite';
 
 export const PRIORITY_LEVELS = ['critical', 'high', 'medium', 'normal'];
@@ -396,66 +398,37 @@ export function computeRulePriority(report, clusterSize = 1) {
 
 export async function assessReportPriorityWithGemini(report, clusterSize = 1) {
   const baseline = computeRulePriority(report, clusterSize);
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
-  if (!apiKey) return baseline;
+  const prompt = [
+    'You are an emergency triage assistant for Odisha Disaster Connect.',
+    'Assess the urgency priority of this citizen report using ONLY the explicit facts provided.',
+    'Do NOT infer medical conditions, age, pregnancy, disability, or vulnerability if not explicitly stated.',
+    'Do NOT approve relief, dispatch teams, or close cases.',
+    'Priority levels:',
+    '- CRITICAL: potential immediate threat to life, medical emergency, person trapped/stranded in dangerous flood/collapse, active fire/electrocution threat.',
+    '- HIGH: serious situation needing prompt assistance, serious damage, explicitly stated vulnerable person, urgent food/water shortage, shelter safety issue, missing person, or major public hazard.',
+    '- MEDIUM: significant property/road/shelter issue without immediate threat to life, or unclear description needing human review.',
+    '- NORMAL: routine report or minor damage without stated immediate threat.',
+    'Respond ONLY with JSON:',
+    '{"priority":"CRITICAL|HIGH|MEDIUM|NORMAL","reason":"short plain-language sentence under 140 chars","urgencyIndicators":["indicator"],"requiresHumanReview":true,"insufficientInformation":false,"summary":"concise staff-facing summary","confidence":0.85}',
+    'Set confidence to null if unsure. Do not fabricate indicators.',
+    JSON.stringify({
+      category: report.category,
+      damageCategory: report.damageCategory || null,
+      title: report.title || '',
+      description: report.description || '',
+      severity: report.severity || null,
+      peopleAffected: report.peopleAffected || null,
+      locationLabel: report.locationLabel || 'Odisha',
+      submittedAt: report.submittedAt,
+      relatedReportsInArea: clusterSize,
+    }),
+  ].join('\n');
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 12000);
-  try {
-    const prompt = [
-      'You are an emergency triage assistant for Odisha Disaster Connect.',
-      'Assess the urgency priority of this citizen report using ONLY the explicit facts provided.',
-      'Do NOT infer medical conditions, age, pregnancy, disability, or vulnerability if not explicitly stated.',
-      'Do NOT approve relief, dispatch teams, or close cases.',
-      'Priority levels:',
-      '- CRITICAL: potential immediate threat to life, medical emergency, person trapped/stranded in dangerous flood/collapse, active fire/electrocution threat.',
-      '- HIGH: serious situation needing prompt assistance, serious damage, explicitly stated vulnerable person, urgent food/water shortage, shelter safety issue, missing person, or major public hazard.',
-      '- MEDIUM: significant property/road/shelter issue without immediate threat to life, or unclear description needing human review.',
-      '- NORMAL: routine report or minor damage without stated immediate threat.',
-      'Respond ONLY with JSON:',
-      '{"priority":"CRITICAL|HIGH|MEDIUM|NORMAL","reason":"short plain-language sentence under 140 chars","urgencyIndicators":["indicator"],"requiresHumanReview":true,"insufficientInformation":false,"summary":"concise staff-facing summary","confidence":0.85}',
-      'Set confidence to null if unsure. Do not fabricate indicators.',
-      JSON.stringify({
-        category: report.category,
-        damageCategory: report.damageCategory || null,
-        title: report.title || '',
-        description: report.description || '',
-        severity: report.severity || null,
-        peopleAffected: report.peopleAffected || null,
-        locationLabel: report.locationLabel || 'Odisha',
-        submittedAt: report.submittedAt,
-        relatedReportsInArea: clusterSize,
-      }),
-    ].join('\n');
-
-    const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(GEMINI_PRIORITY_MODEL)}:generateContent`,
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-goog-api-key': apiKey,
-        },
-        body: JSON.stringify({
-          contents: [{ role: 'user', parts: [{ text: prompt }] }],
-          generationConfig: {
-            temperature: 0.1,
-            maxOutputTokens: 280,
-            responseMimeType: 'application/json',
-          },
-        }),
-        signal: controller.signal,
-      }
-    );
-
-    if (!res.ok) return baseline;
-    const data = await res.json();
-    const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
-    const parsed = JSON.parse(rawText);
+  const formatPriorityResult = (parsed, source) => {
     const rawPriority = String(parsed?.priority || '').trim().toLowerCase();
     const level = PRIORITY_LEVELS.includes(rawPriority) ? rawPriority : null;
     const reason = String(parsed?.reason || parsed?.explanation || '').trim().slice(0, 180);
-    if (!level || !reason) return baseline;
+    if (!level || !reason) return null;
 
     // Safety floor: never let AI downgrade a rule-detected CRITICAL life-safety report to medium/normal
     const finalLevel =
@@ -494,10 +467,63 @@ export async function assessReportPriorityWithGemini(report, clusterSize = 1) {
       factors: Array.isArray(parsed?.factors)
         ? parsed.factors.slice(0, 5).map((f) => String(f).slice(0, 48))
         : baseline.factors,
-      source: 'gemini',
+      source,
       sourceLabel: 'AI assessment',
       evaluatedAt: new Date().toISOString(),
     };
+  };
+
+  // 1. Primary for Staff AI: Groq
+  if (isGroqConfigured()) {
+    const groqRes = await callGroqChat({
+      messages: [{ role: 'user', content: prompt }],
+      temperature: 0.1,
+      maxTokens: 1000,
+      timeoutMs: 12000,
+      jsonMode: true,
+    });
+    if (groqRes.ok) {
+      try {
+        const formatted = formatPriorityResult(JSON.parse(groqRes.content), 'groq');
+        if (formatted) return formatted;
+      } catch {
+        // Fall through to Gemini fallback
+      }
+    }
+  }
+
+  // 2. Fallback: Gemini
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!apiKey) return baseline;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 12000);
+  try {
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(GEMINI_PRIORITY_MODEL)}:generateContent`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey,
+        },
+        body: JSON.stringify({
+          contents: [{ role: 'user', parts: [{ text: prompt }] }],
+          generationConfig: {
+            temperature: 0.1,
+            maxOutputTokens: 280,
+            responseMimeType: 'application/json',
+          },
+        }),
+        signal: controller.signal,
+      }
+    );
+
+    if (!res.ok) return baseline;
+    const data = await res.json();
+    const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+    const formatted = formatPriorityResult(JSON.parse(rawText), 'gemini');
+    return formatted || baseline;
   } catch {
     return baseline;
   } finally {

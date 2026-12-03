@@ -3421,7 +3421,7 @@ const server = http.createServer(async (req, res) => {
       if (message.length > 2000) {
         return sendJson(req, res, 400, { code: 'message_too_long', error: 'Message is too long' });
       }
-      if (!process.env.GEMINI_API_KEY?.trim()) {
+      if (!process.env.GEMINI_API_KEY?.trim() && !process.env.GROQ_API_KEY?.trim()) {
         return sendJson(req, res, 503, { code: 'not_configured', error: 'AI Sahayata is not configured' });
       }
 

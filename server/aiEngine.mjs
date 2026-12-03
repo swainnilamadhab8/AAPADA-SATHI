@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { assessAiImageAuthenticity } from './aiAuthenticityDetector.mjs';
+import { callGroqChat, isGroqConfigured } from './groqClient.mjs';
 import {
   assessEvidence,
   buildVerificationChecksSummary,
@@ -565,12 +566,13 @@ export async function generateAiSahayataReply({
   voiceAssistMode = false,
 }) {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
-  if (!apiKey) {
+  const groqAvailable = isGroqConfigured();
+  if (!apiKey && !groqAvailable) {
     return {
       ok: false,
       statusCode: 500,
       code: 'missing_api_key',
-      error: 'Gemini API key is not configured on the backend server.',
+      error: 'AI API key is not configured on the backend server.',
     };
   }
 
@@ -605,6 +607,37 @@ Current app context:
 - Emergency numbers: 112 (Emergency), 1070 (State Helpline), 1077 (District Helpline), 108 (Ambulance).
 Safety rules: Prioritize immediate life safety. Never invent shelters, alerts, rescue availability, or guarantee relief/compensation approval.`;
 
+  const runGroqFallback = async () => {
+    if (!groqAvailable) return null;
+    const groqMessages = [{ role: 'system', content: systemText }];
+    for (const item of Array.isArray(history) ? history.slice(-8) : []) {
+      const role = item?.role === 'assistant' || item?.role === 'model' ? 'assistant' : 'user';
+      const content = String(item?.text || item?.content || '').trim();
+      if (content) groqMessages.push({ role, content });
+    }
+    groqMessages.push({ role: 'user', content: cleanMessage });
+    const groqRes = await callGroqChat({
+      messages: groqMessages,
+      temperature: 0.35,
+      maxTokens: 1200,
+      timeoutMs: Number(process.env.GROQ_CHAT_TIMEOUT_MS || 20000),
+    });
+    if (!groqRes.ok) return groqRes;
+    return {
+      ok: true,
+      reply: groqRes.content,
+      model: groqRes.model,
+      sourceName: `Groq (${groqRes.model})`,
+      sourceUpdatedAt: new Date().toISOString(),
+    };
+  };
+
+  if (!apiKey) {
+    const groqOnly = await runGroqFallback();
+    if (groqOnly?.ok) return groqOnly;
+    return groqOnly || { ok: false, statusCode: 503, code: 'ai_unavailable' };
+  }
+
   const contents = normalizeGeminiHistory(history, cleanMessage);
   const model = process.env.GEMINI_CHAT_MODEL?.trim() || GEMINI_CHAT_MODEL;
   const configuredTimeout = Number(process.env.GEMINI_CHAT_TIMEOUT_MS || 45000);
@@ -614,6 +647,7 @@ Safety rules: Prioritize immediate life safety. Never invent shelters, alerts, r
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
 
+  let primaryError = null;
   try {
     const response = await fetch(
       `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
@@ -640,42 +674,52 @@ Safety rules: Prioritize immediate life safety. Never invent shelters, alerts, r
       const apiStatus = String(data?.error?.status || '');
       const apiMessage = String(data?.error?.message || '');
       if (response.status === 401 || response.status === 403 || apiStatus === 'API_KEY_INVALID') {
-        return { ok: false, statusCode: 401, code: 'invalid_api_key' };
+        primaryError = { ok: false, statusCode: 401, code: 'invalid_api_key' };
+      } else if (response.status === 429 || apiStatus === 'RESOURCE_EXHAUSTED') {
+        primaryError = { ok: false, statusCode: 429, code: 'quota_exceeded' };
+      } else if (response.status === 404) {
+        primaryError = { ok: false, statusCode: 503, code: 'model_unavailable' };
+      } else if (/API_KEY_INVALID|API key not valid/i.test(apiMessage)) {
+        primaryError = { ok: false, statusCode: 401, code: 'invalid_api_key' };
+      } else {
+        primaryError = { ok: false, statusCode: 502, code: 'upstream_error' };
       }
-      if (response.status === 429 || apiStatus === 'RESOURCE_EXHAUSTED') {
-        return { ok: false, statusCode: 429, code: 'quota_exceeded' };
+    } else {
+      const reply = (data?.candidates?.[0]?.content?.parts || [])
+        .filter((part) => typeof part?.text === 'string' && !part.thought)
+        .map((part) => part.text)
+        .join('')
+        .trim();
+      if (!reply) {
+        primaryError = { ok: false, statusCode: 502, code: 'empty_response' };
+      } else {
+        return {
+          ok: true,
+          reply,
+          model,
+          sourceName: `Gemini (${model})`,
+          sourceUpdatedAt: new Date().toISOString(),
+        };
       }
-      if (response.status === 404) {
-        return { ok: false, statusCode: 503, code: 'model_unavailable' };
-      }
-      if (/API_KEY_INVALID|API key not valid/i.test(apiMessage)) {
-        return { ok: false, statusCode: 401, code: 'invalid_api_key' };
-      }
-      return { ok: false, statusCode: 502, code: 'upstream_error' };
     }
-
-    const reply = (data?.candidates?.[0]?.content?.parts || [])
-      .filter((part) => typeof part?.text === 'string' && !part.thought)
-      .map((part) => part.text)
-      .join('')
-      .trim();
-    if (!reply) return { ok: false, statusCode: 502, code: 'empty_response' };
-
-    return {
-      ok: true,
-      reply,
-      model,
-      sourceName: `Gemini (${model})`,
-      sourceUpdatedAt: new Date().toISOString(),
-    };
   } catch (error) {
     if (error instanceof Error && error.name === 'AbortError') {
-      return { ok: false, statusCode: 504, code: 'timeout' };
+      primaryError = { ok: false, statusCode: 504, code: 'timeout' };
+    } else {
+      primaryError = { ok: false, statusCode: 502, code: 'network_error' };
     }
-    return { ok: false, statusCode: 502, code: 'network_error' };
   } finally {
     clearTimeout(timer);
   }
+
+  // Fallback to Groq when Gemini is unavailable, rate-limited, or has transient/API errors
+  if (groqAvailable) {
+    const groqRes = await runGroqFallback();
+    if (groqRes?.ok) {
+      return groqRes;
+    }
+  }
+  return primaryError || { ok: false, statusCode: 502, code: 'ai_unavailable' };
 }
 
 export async function transcribeAndNormalizeVoice({

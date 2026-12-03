@@ -1,3 +1,4 @@
+import { callGroqChat, isGroqConfigured } from './groqClient.mjs';
 import { computeRulePriority, getReportSubmissionChannel } from './staffPriorityEngine.mjs';
 
 const GEMINI_ASSISTANT_MODEL =
@@ -295,11 +296,6 @@ function buildRuleFallbackAssistant(report, clusterCount = 1) {
 
 export async function analyzeReportWithAiAssistant(report, clusterCount = 1) {
   const fallback = buildRuleFallbackAssistant(report, clusterCount);
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) {
-    return fallback;
-  }
-
   const channel = getReportSubmissionChannel(report);
   const rawDesc = String(report.description || '').trim();
   const prompt = [
@@ -325,14 +321,82 @@ export async function analyzeReportWithAiAssistant(report, clusterCount = 1) {
     `Description: ${rawDesc || 'None'}`,
   ].join('\n');
 
+  const formatParsedAssistant = (parsed, source, statusLabel) => {
+    const allowedPriorities = ['critical', 'high', 'medium', 'normal'];
+    let suggestedPriority = allowedPriorities.includes(String(parsed?.suggestedPriority).toLowerCase())
+      ? String(parsed.suggestedPriority).toLowerCase()
+      : fallback.suggestedPriority;
+
+    const rank = { critical: 0, high: 1, medium: 2, normal: 3 };
+    if (rank[suggestedPriority] > rank[fallback.suggestedPriority]) {
+      suggestedPriority = fallback.suggestedPriority;
+    }
+
+    return {
+      ...fallback,
+      available: true,
+      source,
+      statusLabel,
+      summary: String(parsed?.summary || fallback.summary),
+      englishTranslation: parsed?.englishTranslation
+        ? String(parsed.englishTranslation)
+        : fallback.englishTranslation,
+      suggestedCategory: sanitizeSuggestedCategoryForChannel(
+        parsed?.suggestedCategory || fallback.suggestedCategory,
+        channel,
+        report
+      ),
+      extractedLocation: String(parsed?.extractedLocation || fallback.extractedLocation),
+      missingInformation: Array.isArray(parsed?.missingInformation)
+        ? parsed.missingInformation.map(String)
+        : fallback.missingInformation,
+      suggestedPriority,
+      priorityReason: String(parsed?.priorityReason || fallback.priorityReason),
+      recommendedNextAction: String(parsed?.recommendedNextAction || fallback.recommendedNextAction),
+      confidence:
+        typeof parsed?.confidence === 'number' && parsed.confidence >= 0 && parsed.confidence <= 1
+          ? Number(parsed.confidence.toFixed(2))
+          : null,
+      analyzedAt: new Date().toISOString(),
+    };
+  };
+
+  // 1. Primary for Staff AI: Groq
+  if (isGroqConfigured()) {
+    const groqRes = await callGroqChat({
+      messages: [{ role: 'user', content: prompt }],
+      temperature: 0.2,
+      maxTokens: 1200,
+      timeoutMs: 12000,
+      jsonMode: true,
+    });
+    if (groqRes.ok) {
+      try {
+        const parsed = JSON.parse(groqRes.content);
+        return formatParsedAssistant(parsed, 'groq', `AI Report Assistant (Groq • ${groqRes.model})`);
+      } catch {
+        // Fall through to Gemini fallback
+      }
+    }
+  }
+
+  // 2. Fallback: Gemini
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!apiKey) {
+    return fallback;
+  }
+
   try {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 12000);
     const resp = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(GEMINI_ASSISTANT_MODEL)}:generateContent?key=${encodeURIComponent(apiKey)}`,
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(GEMINI_ASSISTANT_MODEL)}:generateContent`,
       {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey,
+        },
         signal: controller.signal,
         body: JSON.stringify({
           contents: [{ parts: [{ text: prompt }] }],
@@ -349,43 +413,7 @@ export async function analyzeReportWithAiAssistant(report, clusterCount = 1) {
     const text = json?.candidates?.[0]?.content?.parts?.[0]?.text;
     if (!text) return fallback;
     const parsed = JSON.parse(text);
-
-    const allowedPriorities = ['critical', 'high', 'medium', 'normal'];
-    let suggestedPriority = allowedPriorities.includes(String(parsed.suggestedPriority).toLowerCase())
-      ? String(parsed.suggestedPriority).toLowerCase()
-      : fallback.suggestedPriority;
-
-    // Never silently downgrade an emergency rule-based critical/high report
-    const rank = { critical: 0, high: 1, medium: 2, normal: 3 };
-    if (rank[suggestedPriority] > rank[fallback.suggestedPriority]) {
-      suggestedPriority = fallback.suggestedPriority;
-    }
-
-    return {
-      ...fallback,
-      available: true,
-      source: 'gemini',
-      statusLabel: 'AI Report Assistant (Gemini)',
-      summary: String(parsed.summary || fallback.summary),
-      englishTranslation: parsed.englishTranslation ? String(parsed.englishTranslation) : fallback.englishTranslation,
-      suggestedCategory: sanitizeSuggestedCategoryForChannel(
-        parsed.suggestedCategory || fallback.suggestedCategory,
-        channel,
-        report
-      ),
-      extractedLocation: String(parsed.extractedLocation || fallback.extractedLocation),
-      missingInformation: Array.isArray(parsed.missingInformation)
-        ? parsed.missingInformation.map(String)
-        : fallback.missingInformation,
-      suggestedPriority,
-      priorityReason: String(parsed.priorityReason || fallback.priorityReason),
-      recommendedNextAction: String(parsed.recommendedNextAction || fallback.recommendedNextAction),
-      confidence:
-        typeof parsed.confidence === 'number' && parsed.confidence >= 0 && parsed.confidence <= 1
-          ? Number(parsed.confidence.toFixed(2))
-          : null,
-      analyzedAt: new Date().toISOString(),
-    };
+    return formatParsedAssistant(parsed, 'gemini', 'AI Report Assistant (Gemini)');
   } catch {
     return fallback;
   }
