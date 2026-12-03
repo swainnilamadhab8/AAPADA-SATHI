@@ -12,11 +12,15 @@ export type CitizenReportStatus =
   | 'received'
   | 'under_review'
   | 'info_required'
+  | 'field_verification_required'
   | 'verified'
   | 'forwarded'
   | 'in_progress'
+  | 'action_taken'
+  | 'referred_to_authority'
   | 'resolved'
   | 'unable_to_verify'
+  | 'rejected'
   | 'closed';
 
 export interface ReportEvidenceItem {

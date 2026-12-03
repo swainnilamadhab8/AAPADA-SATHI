@@ -26,6 +26,8 @@ export function getCitizenCategoryMeta(
       return { label: t.myReports.catCommunity, icon: Landmark };
     case 'relief':
       return { label: t.myReports.catRelief, icon: HandCoins };
+    default:
+      return { label: t.myReports.catDamage, icon: FileWarning };
   }
 }
 
@@ -94,6 +96,31 @@ export function getCitizenStatusMeta(
         meaning: t.myReports.meaningClosed,
         tone: 'neutral',
       };
+    case 'rejected':
+      return {
+        label: t.myReports.statusUnableToVerify,
+        meaning: t.myReports.meaningUnableToVerify,
+        tone: 'critical',
+      };
+    case 'field_verification_required':
+    case 'action_taken':
+      return {
+        label: t.myReports.statusInProgress,
+        meaning: t.myReports.meaningInProgress,
+        tone: 'warning',
+      };
+    case 'referred_to_authority':
+      return {
+        label: t.myReports.statusForwarded,
+        meaning: t.myReports.meaningForwarded,
+        tone: 'info',
+      };
+    default:
+      return {
+        label: String(status || 'Submitted').replace(/_/g, ' '),
+        meaning: t.myReports.meaningUnderReview,
+        tone: 'neutral',
+      };
   }
 }
 
@@ -118,6 +145,14 @@ export function getCitizenReportProgress(status: CitizenReportStatus): {
     case 'closed':
       return { percent: 100, toneClass: 'bg-teal-600' };
     case 'unable_to_verify':
+    case 'rejected':
       return { percent: 100, toneClass: 'bg-red-600' };
+    case 'field_verification_required':
+    case 'action_taken':
+      return { percent: 75, toneClass: 'bg-amber-500' };
+    case 'referred_to_authority':
+      return { percent: 70, toneClass: 'bg-royal-600' };
+    default:
+      return { percent: 35, toneClass: 'bg-royal-600' };
   }
 }

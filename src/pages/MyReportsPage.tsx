@@ -93,7 +93,7 @@ export function MyReportsPage() {
     });
 
     return [...list].sort((a, b) => {
-      const cmp = a.submittedAt.localeCompare(b.submittedAt);
+      const cmp = String(a.submittedAt || '').localeCompare(String(b.submittedAt || ''));
       return sortOrder === 'newest' ? -cmp : cmp;
     });
   }, [reports, categoryFilter, searchQuery, sortOrder]);
@@ -143,6 +143,30 @@ export function MyReportsPage() {
           >
             {t.home.recentReportsLoginBtn}
           </Button>
+        </Card>
+      ) : loading ? (
+        <LoadingState />
+      ) : error ? (
+        <ErrorState
+          description={t.myReports.intro}
+          onRetry={() => void loadReports()}
+        />
+      ) : reports.length === 0 ? (
+        <Card className="text-center py-8 px-5 space-y-4">
+          <div className="mx-auto h-14 w-14 rounded-2xl bg-slate-100 text-slate-500 flex items-center justify-center">
+            <ClipboardList className="h-7 w-7" aria-hidden="true" />
+          </div>
+          <div className="space-y-1">
+            <h2 className="text-lg font-bold text-navy-900">No reports submitted yet.</h2>
+            <p className="text-sm text-slate-600 max-w-xs mx-auto">
+              {t.myReports.emptyDesc}
+            </p>
+          </div>
+          <div className="grid grid-cols-1 gap-2.5 pt-1">
+            <Button variant="primary" fullWidth onClick={() => navigate(ROUTES.dashboard)}>
+              {t.myReports.reportDamageBtn}
+            </Button>
+          </div>
         </Card>
       ) : (
         <>
@@ -226,35 +250,7 @@ export function MyReportsPage() {
             })}
           </div>
 
-          {loading ? (
-            <LoadingState />
-          ) : error ? (
-            <ErrorState onRetry={() => void loadReports()} />
-          ) : reports.length === 0 ? (
-            <Card className="text-center py-8 px-5 space-y-4">
-              <div className="mx-auto h-14 w-14 rounded-2xl bg-slate-100 text-slate-500 flex items-center justify-center">
-                <ClipboardList className="h-7 w-7" aria-hidden="true" />
-              </div>
-              <div className="space-y-1">
-                <h2 className="text-lg font-bold text-navy-900">{t.myReports.emptyTitle}</h2>
-                <p className="text-sm text-slate-600 max-w-xs mx-auto">
-                  {t.myReports.emptyDesc}
-                </p>
-              </div>
-              <div className="grid grid-cols-1 gap-2.5 pt-1">
-                <Button variant="primary" fullWidth onClick={() => navigate(ROUTES.dashboard)}>
-                  {t.myReports.reportDamageBtn}
-                </Button>
-                <Button
-                  variant="outline"
-                  fullWidth
-                  onClick={() => navigate(ROUTES.needAssistance)}
-                >
-                  {t.myReports.requestAssistanceBtn}
-                </Button>
-              </div>
-            </Card>
-          ) : filteredReports.length === 0 ? (
+          {filteredReports.length === 0 ? (
             <EmptyState
               title={t.recovery.emptyFilteredTitle}
               description={t.recovery.emptyFilteredDesc}

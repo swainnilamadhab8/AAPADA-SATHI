@@ -3661,9 +3661,52 @@ const server = http.createServer(async (req, res) => {
     }
 
     // My Reports (Strictly scoped by sessionUser.id)
+    const serializeCitizenReport = (r) => {
+      const mappedEvidence = Array.isArray(r.evidence)
+        ? r.evidence.map((ev) => ({
+            ...ev,
+            url: ev.url || `/api/citizen/evidence-image/${encodeURIComponent(r.id)}/${encodeURIComponent(ev.fileName)}`,
+          }))
+        : [];
+      return {
+        ...r,
+        evidence: mappedEvidence,
+        thumbnailUrl: r.thumbnailUrl || mappedEvidence[0]?.url || undefined,
+      };
+    };
+
+    if (req.method === 'GET' && pathname.startsWith('/api/citizen/evidence-image/')) {
+      if (!sessionUser) return sendJson(req, res, 401, { error: 'Unauthorized' });
+      const rest = pathname.replace('/api/citizen/evidence-image/', '');
+      const [reportIdRaw, fileNameRaw] = rest.split('/');
+      const reportId = decodeURIComponent(reportIdRaw || '');
+      const fileName = path.basename(decodeURIComponent(fileNameRaw || ''));
+      const report = (db.reports || []).find((r) => r.id === reportId || r.referenceId === reportId);
+      if (!report) return sendJson(req, res, 404, { error: 'Report not found' });
+      if (report.ownerId !== sessionUser.id) {
+        return sendJson(req, res, 403, { error: 'Forbidden' });
+      }
+      const ev = (report.evidence || []).find((e) => e.fileName === fileName);
+      if (!ev) return sendJson(req, res, 404, { error: 'Evidence file not found' });
+      const baseDir =
+        ev.storageDir === 'damage'
+          ? DAMAGE_UPLOADS_DIR
+          : ev.storageDir === 'missing-persons'
+            ? MISSING_UPLOADS_DIR
+            : EMERGENCY_UPLOADS_DIR;
+      const fullPath = path.join(baseDir, fileName);
+      if (!fs.existsSync(fullPath)) return sendJson(req, res, 404, { error: 'File missing on disk' });
+      res.writeHead(200, {
+        'Content-Type': ev.mimeType || 'image/jpeg',
+        'X-Content-Type-Options': 'nosniff',
+        'Cache-Control': 'private, max-age=300',
+      });
+      return fs.createReadStream(fullPath).pipe(res);
+    }
+
     if (req.method === 'GET' && (pathname === '/api/citizen/reports' || pathname === '/api/citizen/my-reports')) {
       if (!sessionUser) return sendJson(req, res, 401, { error: 'Unauthorized' });
-      const mine = db.reports.filter((r) => r.ownerId === sessionUser.id);
+      const mine = db.reports.filter((r) => r.ownerId === sessionUser.id).map(serializeCitizenReport);
       return sendJson(req, res, 200, mine);
     }
 
@@ -3673,7 +3716,9 @@ const server = http.createServer(async (req, res) => {
         req,
         res,
         200,
-        db.reports.filter((r) => r.ownerId === sessionUser.id && r.category === 'missing_person')
+        db.reports
+          .filter((r) => r.ownerId === sessionUser.id && r.category === 'missing_person')
+          .map(serializeCitizenReport)
       );
     }
 
@@ -3684,7 +3729,7 @@ const server = http.createServer(async (req, res) => {
       const found = db.reports.find((r) => r.id === id || r.referenceId === id);
       if (!found) return sendJson(req, res, 404, { error: 'Not found' });
       if (found.ownerId !== sessionUser.id) return sendJson(req, res, 403, { error: 'Forbidden' });
-      return sendJson(req, res, 200, found);
+      return sendJson(req, res, 200, serializeCitizenReport(found));
     }
 
     const addInfoMatch = pathname.match(/^\/api\/citizen\/reports\/([^/]+)\/additional-info$/);
