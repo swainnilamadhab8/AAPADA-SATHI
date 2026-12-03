@@ -8,7 +8,7 @@ import React, {
   useState,
 } from 'react';
 import { useAuth } from '../auth/AuthContext';
-import { submitDamageReport } from '../services/damageReportService';
+import { submitDamageReport, type UploadedPhoto } from '../services/damageReportService';
 import {
   submitEmergencyReport,
   type EmergencyPhotoItem,
@@ -80,8 +80,10 @@ async function dispatchQueuedItem(
         id: att.id,
         file: new File([fileBlob], att.name, { type: att.type || 'image/jpeg' }),
         fileName: att.name,
+        mimeType: att.type || 'image/jpeg',
         sizeBytes: att.sizeBytes,
         previewUrl: '',
+        status: 'ready' as const,
       };
     });
     const basePayload = item.payload as unknown as Parameters<typeof submitEmergencyReport>[0];
@@ -98,10 +100,32 @@ async function dispatchQueuedItem(
   }
   if (item.formType === 'damage') {
     const basePayload = item.payload as unknown as Parameters<typeof submitDamageReport>[0];
+    const photos: UploadedPhoto[] = (item.attachments || []).map((att) => {
+      const fileBlob =
+        att.blob instanceof Blob
+          ? att.blob
+          : new Blob([att.blob as unknown as BlobPart], { type: att.type || 'image/jpeg' });
+      return {
+        id: att.id,
+        file: new File([fileBlob], att.name, { type: att.type || 'image/jpeg' }),
+        fileName: att.name,
+        mimeType: att.type || 'image/jpeg',
+        sizeBytes: att.sizeBytes,
+        previewUrl: '',
+        status: 'ready' as const,
+      };
+    });
     const res = await submitDamageReport({
       ...basePayload,
+      photos: photos.length > 0 ? photos : basePayload.photos || [],
       clientRequestId: item.clientRequestId,
     });
+    if (!res.ok && res.reason === 'auth_required') {
+      return {
+        ok: false,
+        error: 'Session expired — please sign in again to submit this report.',
+      };
+    }
     return {
       ok: res.ok,
       referenceId: res.ok ? res.referenceId : undefined,
@@ -152,6 +176,13 @@ export function ConnectivityProvider({ children }: { children: React.ReactNode }
       setIsSyncing(true);
       try {
         const current = await listQueuedSubmissions(userId);
+        // Recover any items left in SYNCING due to an interrupted upload or browser refresh
+        for (const row of current) {
+          if (normalizeQueueStatus(row.status) === 'SYNCING') {
+            await enqueueSubmission({ ...row, status: 'PENDING_SYNC' });
+            row.status = 'PENDING_SYNC';
+          }
+        }
         const pending = current.filter((item) => {
           if (targetId && item.id !== targetId) return false;
           const norm = normalizeQueueStatus(item.status);
@@ -182,22 +213,25 @@ export function ConnectivityProvider({ children }: { children: React.ReactNode }
             };
           }
 
+          const latestList = await listQueuedSubmissions(userId);
+          const latestItem = latestList.find((x) => x.id === item.id) || item;
+
           if (result.ok) {
             await enqueueSubmission({
-              ...item,
+              ...latestItem,
               status: 'SYNCED',
               serverReferenceId: result.referenceId,
               syncedAt: new Date().toISOString(),
-              attempts: item.attempts + 1,
-              photoCount: item.photoCount ?? item.attachments?.length ?? 0,
+              attempts: latestItem.attempts + 1,
+              photoCount: latestItem.photoCount ?? latestItem.attachments?.length ?? 0,
               attachments: undefined,
               lastError: undefined,
             });
           } else {
             await enqueueSubmission({
-              ...item,
+              ...latestItem,
               status: 'SYNC_FAILED',
-              attempts: item.attempts + 1,
+              attempts: latestItem.attempts + 1,
               lastError: result.error || 'Sync failed — server unreachable',
             });
           }
@@ -217,9 +251,10 @@ export function ConnectivityProvider({ children }: { children: React.ReactNode }
       await refreshQueue();
       if (typeof navigator === 'undefined' || navigator.onLine) {
         const current = await listQueuedSubmissions(userId);
-        const hasPending = current.some(
-          (i) => normalizeQueueStatus(i.status) === 'PENDING_SYNC'
-        );
+        const hasPending = current.some((i) => {
+          const norm = normalizeQueueStatus(i.status);
+          return norm === 'PENDING_SYNC' || norm === 'SYNCING';
+        });
         if (hasPending) {
           void syncNow();
         }

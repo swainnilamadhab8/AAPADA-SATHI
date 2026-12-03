@@ -431,26 +431,65 @@ function createSeedData() {
   };
 }
 
+const DB_BACKUP_PATH = path.join(__dirname, 'data', 'db.json.bak');
+const DB_TMP_PATH = path.join(__dirname, 'data', 'db.json.tmp');
+
+function normalizeDbCollections(parsed) {
+  const seed = createSeedData();
+  if (!Array.isArray(parsed.users)) parsed.users = seed.users;
+  if (!Array.isArray(parsed.reports)) parsed.reports = [];
+  if (!Array.isArray(parsed.notifications)) parsed.notifications = [];
+  if (!Array.isArray(parsed.volunteers)) parsed.volunteers = [];
+  if (!Array.isArray(parsed.volunteerTasks) || parsed.volunteerTasks.length === 0) {
+    parsed.volunteerTasks = seed.volunteerTasks;
+  }
+  if (!Array.isArray(parsed.volunteerAssignments)) parsed.volunteerAssignments = [];
+  if (!parsed.photoHashes || typeof parsed.photoHashes !== 'object') parsed.photoHashes = {};
+  return parsed;
+}
+
 export function loadDb() {
   const dataDir = path.dirname(DB_PATH);
   if (!fs.existsSync(dataDir)) {
     fs.mkdirSync(dataDir, { recursive: true });
   }
   if (!fs.existsSync(DB_PATH)) {
+    if (fs.existsSync(DB_BACKUP_PATH)) {
+      try {
+        const recovered = normalizeDbCollections(JSON.parse(fs.readFileSync(DB_BACKUP_PATH, 'utf8')));
+        fs.writeFileSync(DB_PATH, JSON.stringify(recovered, null, 2), 'utf8');
+        console.warn('[DB] Recovered missing db.json from db.json.bak');
+        return recovered;
+      } catch {
+        // Fall through to seed
+      }
+    }
     const seed = createSeedData();
     fs.writeFileSync(DB_PATH, JSON.stringify(seed, null, 2), 'utf8');
     return seed;
   }
   try {
     const parsed = JSON.parse(fs.readFileSync(DB_PATH, 'utf8'));
-    const seed = createSeedData();
-    if (!Array.isArray(parsed.volunteers)) parsed.volunteers = [];
-    if (!Array.isArray(parsed.volunteerTasks) || parsed.volunteerTasks.length === 0) {
-      parsed.volunteerTasks = seed.volunteerTasks;
+    return normalizeDbCollections(parsed);
+  } catch (err) {
+    // Preserve corrupted file for forensics instead of silently wiping data
+    try {
+      const corruptCopy = `${DB_PATH}.corrupt.${Date.now()}`;
+      fs.copyFileSync(DB_PATH, corruptCopy);
+      console.error(`[DB] Corrupted db.json preserved at ${corruptCopy}:`, err?.message || err);
+    } catch {
+      // Ignore copy error
     }
-    if (!Array.isArray(parsed.volunteerAssignments)) parsed.volunteerAssignments = [];
-    return parsed;
-  } catch {
+    if (fs.existsSync(DB_BACKUP_PATH)) {
+      try {
+        const recovered = normalizeDbCollections(JSON.parse(fs.readFileSync(DB_BACKUP_PATH, 'utf8')));
+        fs.writeFileSync(DB_PATH, JSON.stringify(recovered, null, 2), 'utf8');
+        console.warn('[DB] Restored db.json from db.json.bak after corruption');
+        return recovered;
+      } catch {
+        // Fall through if backup also unreadable
+      }
+    }
     const seed = createSeedData();
     fs.writeFileSync(DB_PATH, JSON.stringify(seed, null, 2), 'utf8');
     return seed;
@@ -462,5 +501,15 @@ export function saveDb(db) {
   if (!fs.existsSync(dataDir)) {
     fs.mkdirSync(dataDir, { recursive: true });
   }
-  fs.writeFileSync(DB_PATH, JSON.stringify(db, null, 2), 'utf8');
+  const serialized = JSON.stringify(db, null, 2);
+  // Write to temp file first, refresh rolling backup, then atomically rename
+  fs.writeFileSync(DB_TMP_PATH, serialized, 'utf8');
+  if (fs.existsSync(DB_PATH)) {
+    try {
+      fs.copyFileSync(DB_PATH, DB_BACKUP_PATH);
+    } catch {
+      // Non-fatal if backup copy fails
+    }
+  }
+  fs.renameSync(DB_TMP_PATH, DB_PATH);
 }

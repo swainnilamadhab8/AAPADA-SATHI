@@ -32,6 +32,7 @@ import {
   PRIORITY_LEVELS,
   applyAiPriorityToReport,
   assessReportPriorityWithGemini,
+  classifyIncomingReport,
   computeIncidentClusters,
   computeRulePriority,
   ensureReportsHavePriority,
@@ -80,7 +81,31 @@ function detectSafeImageExt(buffer) {
 }
 const SESSION_COOKIE = 'odc_session';
 const STAFF_SESSION_COOKIE = 'odc_staff_session';
-const SESSION_SECRET = process.env.SESSION_SECRET || 'odc-local-dev-secret-2026';
+const SESSION_SECRET = (() => {
+  if (process.env.SESSION_SECRET && process.env.SESSION_SECRET.trim().length >= 16) {
+    return process.env.SESSION_SECRET.trim();
+  }
+  if (process.env.NODE_ENV === 'production') {
+    console.warn('[SECURITY] SESSION_SECRET not set in production; using ephemeral runtime secret.');
+    return crypto.randomBytes(32).toString('hex');
+  }
+  return 'odc-local-dev-secret-2026';
+})();
+
+function isHttpsRequest(req) {
+  return (
+    req?.headers?.['x-forwarded-proto'] === 'https' ||
+    Boolean(req?.socket?.encrypted) ||
+    process.env.NODE_ENV === 'production'
+  );
+}
+
+function buildSessionCookie(req, name, value, maxAgeSec) {
+  const parts = [`${name}=${encodeURIComponent(value)}`, 'HttpOnly', 'Path=/', 'SameSite=Lax'];
+  if (typeof maxAgeSec === 'number') parts.push(`Max-Age=${maxAgeSec}`);
+  if (isHttpsRequest(req)) parts.push('Secure');
+  return parts.join('; ');
+}
 
 const STAFF_ACCOUNTS = [
   {
@@ -162,6 +187,72 @@ function recordNotification(db, entry) {
   if (db.notifications.length > 200) {
     db.notifications = db.notifications.slice(0, 200);
   }
+}
+
+function recordCitizenStatusNotification(db, report, staffUser, eventKind, note) {
+  if (!report) return;
+  const ref = report.referenceId || report.id;
+  const statusUpper = String(report.status || 'updated').toUpperCase();
+  const actor = staffUser?.name || 'Review Officer';
+  let titleEn = `Report Status Updated (${ref})`;
+  let titleOr = `ରିପୋର୍ଟ ସ୍ଥିତି ଅପଡେଟ୍ (${ref})`;
+  let messageEn = `Your report status is now ${statusUpper} (updated by ${actor}).`;
+  let messageOr = `ଆପଣଙ୍କ ରିପୋର୍ଟ ସ୍ଥିତି ବର୍ତ୍ତମାନ ${statusUpper} ଅଟେ (${actor})।`;
+
+  if (eventKind === 'review_started') {
+    titleEn = `Review Started (${ref})`;
+    titleOr = `ରିପୋର୍ଟ ଯାଞ୍ଚ ଆରମ୍ଭ ହୋଇଛି (${ref})`;
+    messageEn = `An officer (${actor}) has started reviewing your report.`;
+    messageOr = `ଜଣେ ଅଧିକାରୀ (${actor}) ଆପଣଙ୍କ ରିପୋର୍ଟ ଯାଞ୍ଚ ଆରମ୍ଭ କରିଛନ୍ତି।`;
+  } else if (eventKind === 'info_required') {
+    titleEn = `Additional Information Required (${ref})`;
+    titleOr = `ଅତିରିକ୍ତ ସୂଚନା ଆବଶ୍ୟକ (${ref})`;
+    messageEn = note
+      ? `Officer requested additional information: ${note}`
+      : `An officer requested additional information to continue reviewing your report.`;
+    messageOr = note
+      ? `ଅଧିକାରୀ ଅତିରିକ୍ତ ସୂଚନା ମାଗିଛନ୍ତି: ${note}`
+      : `ଆପଣଙ୍କ ରିପୋର୍ଟ ଯାଞ୍ଚ ଆଗକୁ ବଢ଼ାଇବା ପାଇଁ ଅତିରିକ୍ତ ସୂଚନା ଆବଶ୍ୟକ।`;
+  } else if (eventKind === 'resolved') {
+    titleEn = `Report Resolved (${ref})`;
+    titleOr = `ରିପୋର୍ଟ ସମାଧାନ ହୋଇଛି (${ref})`;
+    messageEn = note
+      ? `Final update from ${actor}: ${note}`
+      : `Your report has been marked resolved by ${actor}.`;
+    messageOr = note
+      ? `${actor} ଙ୍କ ଚୂଡ଼ାନ୍ତ ଅପଡେଟ୍: ${note}`
+      : `ଆପଣଙ୍କ ରିପୋର୍ଟ ${actor} ଙ୍କ ଦ୍ୱାରା ସମାଧାନ ହୋଇଛି।`;
+  } else if (eventKind === 'closed') {
+    titleEn = `Report Closed (${ref})`;
+    titleOr = `ରିପୋର୍ଟ ବନ୍ଦ ହୋଇଛି (${ref})`;
+    messageEn = note ? `Case closed by ${actor}: ${note}` : `Your report has been closed by ${actor}.`;
+    messageOr = note ? `${actor} ଙ୍କ ଦ୍ୱାରା ବନ୍ଦ ହୋଇଛି: ${note}` : `ଆପଣଙ୍କ ରିପୋର୍ଟ ${actor} ଙ୍କ ଦ୍ୱାରା ବନ୍ଦ ହୋଇଛି।`;
+  } else if (eventKind === 'referred') {
+    titleEn = `Forwarded for Further Action (${ref})`;
+    titleOr = `ପରବର୍ତ୍ତୀ କାର୍ଯ୍ୟାନୁଷ୍ଠାନ ପାଇଁ ପଠାଯାଇଛି (${ref})`;
+    messageEn = note
+      ? `Forwarded for further action by ${actor}: ${note}`
+      : `Your report has been forwarded to the relevant authority for further action.`;
+    messageOr = note
+      ? `ପରବର୍ତ୍ତୀ କାର୍ଯ୍ୟାନୁଷ୍ଠାନ ପାଇଁ ପଠାଯାଇଛି: ${note}`
+      : `ଆପଣଙ୍କ ରିପୋର୍ଟ ପରବର୍ତ୍ତୀ କାର୍ଯ୍ୟାନୁଷ୍ଠାନ ପାଇଁ ସମ୍ପୃକ୍ତ କର୍ତ୍ତୃପକ୍ଷଙ୍କୁ ପଠାଯାଇଛି।`;
+  }
+
+  recordNotification(db, {
+    kind: eventKind || 'status_update',
+    channel: getReportSubmissionChannel(report),
+    ownerId: report.ownerId || 'guest',
+    reportId: report.id,
+    referenceId: report.referenceId,
+    status: report.status,
+    area: report.locationLabel || 'Odisha',
+    titleEn,
+    titleOr,
+    messageEn,
+    messageOr,
+    approvedBy: actor,
+    deliveryStatus: 'in_app_recorded',
+  });
 }
 
 function resolveEmergencyType(report) {
@@ -274,6 +365,7 @@ function buildStaffReportSummary(r, clusterMap) {
     isDemoData: Boolean(r.isDemoData),
     submissionChannel: getReportSubmissionChannel(r),
     assignedQueueRole: r.assignedQueueRole || null,
+    reportClassification: r.reportClassification || classifyIncomingReport(r),
     handedOverFrom: r.handedOverFrom || null,
     escalatedToBoth: Boolean(r.escalatedToBoth),
     ownershipStatus,
@@ -552,9 +644,18 @@ function getStaffSessionUser(req) {
   };
 }
 
-function makeRef(prefix) {
-  const rand = Math.floor(1000 + Math.random() * 9000);
-  return `ODC-${prefix}-${new Date().getFullYear()}-${rand}`;
+function makeUniqueId(prefix = 'rep') {
+  return `${prefix}-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
+}
+
+function makeRef(prefix, existingReports = []) {
+  const existing = new Set((existingReports || []).map((r) => r.referenceId));
+  for (let i = 0; i < 10; i++) {
+    const rand = Math.floor(1000 + Math.random() * 9000);
+    const ref = `ODC-${prefix}-${new Date().getFullYear()}-${rand}`;
+    if (!existing.has(ref)) return ref;
+  }
+  return `ODC-${prefix}-${new Date().getFullYear()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
 }
 
 const server = http.createServer(async (req, res) => {
@@ -779,13 +880,12 @@ const server = http.createServer(async (req, res) => {
         sv: user.sessionVersion || 1,
         exp: Date.now() + maxAgeSec * 1000,
       });
-      const cookieAttrs = [
-        `${SESSION_COOKIE}=${encodeURIComponent(token)}`,
-        'HttpOnly',
-        'Path=/',
-        'SameSite=Lax',
-        ...(rememberMe ? [`Max-Age=${maxAgeSec}`] : []),
-      ].join('; ');
+      const cookieAttrs = buildSessionCookie(
+        req,
+        SESSION_COOKIE,
+        token,
+        rememberMe ? maxAgeSec : undefined
+      );
       return sendJson(
         req,
         res,
@@ -832,13 +932,12 @@ const server = http.createServer(async (req, res) => {
         exp: Date.now() + maxAgeSec * 1000,
       });
 
-      const cookieAttrs = [
-        `${SESSION_COOKIE}=${encodeURIComponent(token)}`,
-        'HttpOnly',
-        'Path=/',
-        'SameSite=Lax',
-        ...(rememberMe ? [`Max-Age=${maxAgeSec}`] : []),
-      ].join('; ');
+      const cookieAttrs = buildSessionCookie(
+        req,
+        SESSION_COOKIE,
+        token,
+        rememberMe ? maxAgeSec : undefined
+      );
 
       return sendJson(
         req,
@@ -965,7 +1064,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'GET' && pathname === '/api/citizen/map-layers') {
       const now = new Date().toISOString();
       const recoveryFeatures = (db.recoveryReports || [])
-        .filter((r) => typeof r.latitude === 'number' && typeof r.longitude === 'number')
+        .filter((r) => typeof r.latitude === 'number' && typeof r.longitude === 'number' && !r.isPersonalPrivate)
         .map((r) => ({
           id: r.id,
           layer: 'recovery',
@@ -975,6 +1074,7 @@ const server = http.createServer(async (req, res) => {
           latitude: r.latitude,
           longitude: r.longitude,
           severity: r.status === 'resolved' ? 'low' : 'medium',
+          verificationTier: r.verificationTier || 'unverified',
           categoryLabel: r.assignedDepartment || 'Recovery',
           isDemoData: r.id === 'rec-1' || r.id === 'rec-2',
           sourceName:
@@ -1112,6 +1212,9 @@ const server = http.createServer(async (req, res) => {
     // Submit Personal Damage Report (Login required + AI verification + department routing)
     if (req.method === 'POST' && pathname === '/api/citizen/damage-reports') {
       if (!sessionUser) return sendJson(req, res, 401, { error: 'Unauthorized' });
+      if (!checkRateLimit(`dmg-submit:${sessionUser.id}`, 30, 10 * 60 * 1000)) {
+        return sendJson(req, res, 429, { error: 'Too many report submissions. Please wait a moment.' });
+      }
       const buf = await readBodyBuffer(req);
       const { fields, files } = parseMultipart(buf, req.headers['content-type']);
 
@@ -1175,7 +1278,7 @@ const server = http.createServer(async (req, res) => {
 
       const now = new Date().toISOString();
       const referenceId = makeRef('DMG');
-      const reportId = `rep-${Date.now()}`;
+      const reportId = makeUniqueId('rep');
 
       let aiResult = null;
       const evidence = [];
@@ -1269,6 +1372,7 @@ const server = http.createServer(async (req, res) => {
       const newReport = {
         id: reportId,
         ownerId,
+        assignedQueueRole: ownerId === 'guest' ? 'Operations Officer' : 'Administrator',
         clientRequestId: clientRequestId || undefined,
         referenceId,
         category: 'damage',
@@ -1322,6 +1426,7 @@ const server = http.createServer(async (req, res) => {
       recordNotification(db, {
         kind: 'submission_ack',
         channel: 'personal',
+        ownerId: newReport.ownerId,
         reportId: newReport.id,
         referenceId: newReport.referenceId,
         area: newReport.locationLabel || 'Odisha',
@@ -1334,7 +1439,11 @@ const server = http.createServer(async (req, res) => {
 
       db.reports.unshift(newReport);
 
-      if (typeof location.latitude === 'number' && typeof location.longitude === 'number') {
+      if (
+        !personalLossDetails &&
+        typeof location.latitude === 'number' &&
+        typeof location.longitude === 'number'
+      ) {
         db.recoveryReports.unshift({
           id: `rec-${Date.now()}`,
           referenceId,
@@ -1429,6 +1538,10 @@ const server = http.createServer(async (req, res) => {
 
     // Guest Emergency Report (No login required; supports multipart photo evidence)
     if (req.method === 'POST' && pathname === '/api/citizen/emergency-reports') {
+      const clientIp = String(req.socket?.remoteAddress || 'unknown');
+      if (!checkRateLimit(`emg-submit:${clientIp}`, 30, 10 * 60 * 1000)) {
+        return sendJson(req, res, 429, { error: 'Too many emergency report submissions. Please wait a moment.' });
+      }
       const contentType = req.headers['content-type'] || '';
       let category = 'other_urgent';
       let description = '';
@@ -1578,8 +1691,9 @@ const server = http.createServer(async (req, res) => {
         : null;
 
       const report = {
-        id: `rep-${Date.now()}`,
+        id: makeUniqueId('rep'),
         ownerId: sessionUser?.id || 'guest',
+        assignedQueueRole: 'Operations Officer',
         clientRequestId: clientRequestId || undefined,
         referenceId,
         category: 'emergency',
@@ -1612,6 +1726,7 @@ const server = http.createServer(async (req, res) => {
       recordNotification(db, {
         kind: 'submission_ack',
         channel: 'guest',
+        ownerId: report.ownerId || 'guest',
         reportId: report.id,
         referenceId: report.referenceId,
         area: report.locationLabel || 'Odisha',
@@ -1690,13 +1805,12 @@ const server = http.createServer(async (req, res) => {
         exp: Date.now() + maxAgeSec * 1000,
       });
 
-      const cookieAttrs = [
-        `${STAFF_SESSION_COOKIE}=${encodeURIComponent(token)}`,
-        'HttpOnly',
-        'Path=/',
-        'SameSite=Lax',
-        ...(rememberMe ? [`Max-Age=${maxAgeSec}`] : []),
-      ].join('; ');
+      const cookieAttrs = buildSessionCookie(
+        req,
+        STAFF_SESSION_COOKIE,
+        token,
+        rememberMe ? maxAgeSec : undefined
+      );
 
       return sendJson(
         req,
@@ -2503,6 +2617,12 @@ const server = http.createServer(async (req, res) => {
       const items = sortReportsByPriority(
         allowedReports.map((r) => buildStaffReportSummary(r, clusterMap))
       );
+      const limitParam = Number(url.searchParams.get('limit') || 0);
+      const offsetParam = Math.max(0, Number(url.searchParams.get('offset') || 0));
+      if (limitParam > 0) {
+        const sliced = items.slice(offsetParam, offsetParam + Math.min(limitParam, 200));
+        return sendJson(req, res, 200, sliced, { 'X-Total-Count': String(items.length) });
+      }
       return sendJson(req, res, 200, items);
     }
 
@@ -2551,6 +2671,24 @@ const server = http.createServer(async (req, res) => {
       }
 
       const now = new Date().toISOString();
+      if (
+        report.assignment?.assignedStaffId === targetStaff.staffId &&
+        !isResolvedStatus(report.status)
+      ) {
+        return sendJson(req, res, 409, {
+          error: `Report is already assigned to ${targetStaff.name} (${targetStaff.staffId}).`,
+        });
+      }
+      if (
+        report.assignment?.assignedStaffId &&
+        report.assignment.assignedStaffId !== targetStaff.staffId &&
+        !body.reassign &&
+        !isResolvedStatus(report.status)
+      ) {
+        return sendJson(req, res, 409, {
+          error: `Report is already assigned to ${report.assignment.assignedStaffName} (${report.assignment.assignedStaffId}). Use explicit reassignment or transfer.`,
+        });
+      }
       report.assignment = {
         reportId: report.id,
         assignedStaffId: targetStaff.staffId,
@@ -2589,6 +2727,7 @@ const server = http.createServer(async (req, res) => {
           explanation: `Case assigned to ${targetStaff.name} (${targetStaff.staffId}) by ${staffSessionUser.name}${reason ? `: ${reason}` : '.'}`,
         },
       ];
+      recordCitizenStatusNotification(db, report, staffSessionUser, 'review_started', reason);
       saveDb(db);
       return sendJson(req, res, 200, {
         ...sanitizeReportForStaffRole(report, staffSessionUser.role),
@@ -2627,6 +2766,23 @@ const server = http.createServer(async (req, res) => {
       let timelineExplanation = '';
 
       if (action === 'accept') {
+        if (
+          report.assignment?.assignedStaffId === staffSessionUser.staffId &&
+          !isResolvedStatus(report.status)
+        ) {
+          return sendJson(req, res, 409, {
+            error: 'Report is already assigned to you.',
+          });
+        }
+        if (
+          report.assignment?.assignedStaffId &&
+          report.assignment.assignedStaffId !== staffSessionUser.staffId &&
+          !isResolvedStatus(report.status)
+        ) {
+          return sendJson(req, res, 409, {
+            error: `Report is already assigned to ${report.assignment.assignedStaffName} (${report.assignment.assignedStaffId}).`,
+          });
+        }
         report.assignment = {
           reportId: report.id,
           assignedStaffId: staffSessionUser.staffId,
@@ -2821,6 +2977,19 @@ const server = http.createServer(async (req, res) => {
           explanation: timelineExplanation,
         },
       ];
+      const notifEvent =
+        action === 'accept' || action === 'start_working'
+          ? 'review_started'
+          : action === 'request_info'
+            ? 'info_required'
+            : action === 'resolve'
+              ? 'resolved'
+              : action === 'close'
+                ? 'closed'
+                : action === 'refer'
+                  ? 'referred'
+                  : 'status_update';
+      recordCitizenStatusNotification(db, report, staffSessionUser, notifEvent, auditNote);
       saveDb(db);
       return sendJson(req, res, 200, {
         ...sanitizeReportForStaffRole(report, staffSessionUser.role),
@@ -2897,6 +3066,7 @@ const server = http.createServer(async (req, res) => {
       recordNotification(db, {
         kind: 'status_update',
         channel: getReportSubmissionChannel(report),
+        ownerId: report.ownerId || 'guest',
         reportId: report.id,
         referenceId: report.referenceId,
         area: report.locationLabel || 'Odisha',
@@ -3012,6 +3182,7 @@ const server = http.createServer(async (req, res) => {
       recordNotification(db, {
         kind: 'status_update',
         channel: getReportSubmissionChannel(report),
+        ownerId: report.ownerId || 'guest',
         reportId: report.id,
         referenceId: report.referenceId,
         area: report.locationLabel || 'Odisha',
@@ -3085,6 +3256,7 @@ const server = http.createServer(async (req, res) => {
       recordNotification(db, {
         kind: 'status_update',
         channel: getReportSubmissionChannel(report),
+        ownerId: report.ownerId || 'guest',
         reportId: report.id,
         referenceId: report.referenceId,
         area: report.locationLabel || 'Odisha',
@@ -3203,6 +3375,7 @@ const server = http.createServer(async (req, res) => {
       recordNotification(db, {
         kind: 'status_update',
         channel: getReportSubmissionChannel(report),
+        ownerId: report.ownerId || 'guest',
         reportId: report.id,
         referenceId: report.referenceId,
         area: report.locationLabel || 'Odisha',
@@ -3372,6 +3545,7 @@ const server = http.createServer(async (req, res) => {
       recordNotification(db, {
         kind: 'status_update',
         channel: getReportSubmissionChannel(report),
+        ownerId: report.ownerId || 'guest',
         reportId: report.id,
         referenceId: report.referenceId,
         area: report.locationLabel || 'Odisha',
@@ -3481,9 +3655,12 @@ const server = http.createServer(async (req, res) => {
       const body = await readJsonBody(req);
       const now = new Date().toISOString();
       const referenceId = makeRef('AST');
+      const clientRequestId = String(body.clientRequestId || '').trim();
+      const ownerId = sessionUser?.id || 'guest';
       const report = {
-        id: `rep-${Date.now()}`,
-        ownerId: sessionUser?.id || 'guest',
+        id: makeUniqueId('rep'),
+        ownerId,
+        assignedQueueRole: ownerId === 'guest' ? 'Operations Officer' : 'Administrator',
         clientRequestId: clientRequestId || undefined,
         referenceId,
         category: 'assistance',
@@ -3512,14 +3689,14 @@ const server = http.createServer(async (req, res) => {
       }
       recordNotification(db, {
         kind: 'submission_ack',
-        channel: 'personal',
+        channel: ownerId === 'guest' ? 'guest' : 'personal',
         reportId: report.id,
         referenceId: report.referenceId,
         area: report.locationLabel || 'Odisha',
-        titleEn: `Missing Person Case Received (${report.referenceId})`,
-        titleOr: `ନିଖୋଜ ବ୍ୟକ୍ତି ରିପୋର୍ଟ ମିଳିଛି (${report.referenceId})`,
-        messageEn: `Private missing-person case queued for Personal Citizen Case Officer review.`,
-        messageOr: `ନିଖୋଜ ବ୍ୟକ୍ତି ରିପୋର୍ଟ ଅଧିକାରୀଙ୍କ ସମୀକ୍ଷା ପାଇଁ ପଠାଯାଇଛି।`,
+        titleEn: `Assistance Request Received (${report.referenceId})`,
+        titleOr: `ସହାୟତା ଅନୁରୋଧ ମିଳିଛି (${report.referenceId})`,
+        messageEn: `Assistance request queued for officer review.`,
+        messageOr: `ସହାୟତା ଅନୁରୋଧ ଅଧିକାରୀଙ୍କ ସମୀକ୍ଷା ପାଇଁ ପଠାଯାଇଛି।`,
         deliveryStatus: 'recorded_acknowledgement',
       });
       db.reports.unshift(report);
@@ -3599,8 +3776,9 @@ const server = http.createServer(async (req, res) => {
         lastKnownLocation?.locality || fields.lastKnownLocality || fields.shelterLocation || 'Odisha';
 
       const report = {
-        id: `rep-${Date.now()}`,
+        id: makeUniqueId('rep'),
         ownerId: sessionUser.id,
+        assignedQueueRole: 'Administrator',
         clientRequestId: clientRequestId || undefined,
         referenceId,
         category: 'missing_person',
@@ -3645,6 +3823,7 @@ const server = http.createServer(async (req, res) => {
       recordNotification(db, {
         kind: 'submission_ack',
         channel: 'personal',
+        ownerId: report.ownerId,
         reportId: report.id,
         referenceId: report.referenceId,
         area: report.locationLabel || 'Odisha',
@@ -3660,6 +3839,34 @@ const server = http.createServer(async (req, res) => {
       return sendJson(req, res, 201, { referenceId, submittedAt: now, status: 'under_review' });
     }
 
+    // Citizen In-App Notifications (Strictly scoped: guest public + own private)
+    if (req.method === 'GET' && pathname === '/api/citizen/notifications') {
+      const list = (db.notifications || [])
+        .filter((n) => {
+          if (n.channel === 'guest') return true;
+          if (sessionUser && n.ownerId && n.ownerId === sessionUser.id) return true;
+          return false;
+        })
+        .slice(0, 60)
+        .map((n) => ({
+          id: n.id,
+          kind: n.kind,
+          channel: n.channel,
+          reportId: n.reportId,
+          referenceId: n.referenceId,
+          status: n.status || null,
+          area: n.area || 'Odisha',
+          titleEn: n.titleEn,
+          titleOr: n.titleOr,
+          messageEn: n.messageEn,
+          messageOr: n.messageOr,
+          updatedBy: n.approvedBy || null,
+          deliveryStatus: n.deliveryStatus || 'in_app_recorded',
+          createdAt: n.createdAt,
+        }));
+      return sendJson(req, res, 200, list);
+    }
+
     // My Reports (Strictly scoped by sessionUser.id)
     const serializeCitizenReport = (r) => {
       const mappedEvidence = Array.isArray(r.evidence)
@@ -3668,10 +3875,21 @@ const server = http.createServer(async (req, res) => {
             url: ev.url || `/api/citizen/evidence-image/${encodeURIComponent(r.id)}/${encodeURIComponent(ev.fileName)}`,
           }))
         : [];
+      const timelineArr = Array.isArray(r.timeline) ? r.timeline : [];
+      const latestTimeline = timelineArr.length > 0 ? timelineArr[timelineArr.length - 1] : null;
+      const staffReviewNote =
+        r.resolution?.resolutionDescription ||
+        r.referral?.description ||
+        r.evidenceVerification?.staffDecision?.note ||
+        undefined;
       return {
         ...r,
         evidence: mappedEvidence,
         thumbnailUrl: r.thumbnailUrl || mappedEvidence[0]?.url || undefined,
+        assignedDepartment: r.assignedDepartment || undefined,
+        assignedQueueRole: r.assignedQueueRole || r.assignment?.assignedStaffRole || undefined,
+        latestUpdate: latestTimeline?.explanation || undefined,
+        staffReviewNote,
       };
     };
 
@@ -4465,6 +4683,19 @@ const server = http.createServer(async (req, res) => {
     return sendJson(req, res, statusCode, { error: message });
   }
 });
+
+server.requestTimeout = 30000;
+server.headersTimeout = 15000;
+
+function handleGracefulShutdown(signal) {
+  console.log(`[SERVER] Received ${signal}; closing HTTP server gracefully...`);
+  server.close(() => {
+    process.exit(0);
+  });
+  setTimeout(() => process.exit(0), 3000).unref();
+}
+process.on('SIGINT', () => handleGracefulShutdown('SIGINT'));
+process.on('SIGTERM', () => handleGracefulShutdown('SIGTERM'));
 
 server.listen(PORT, '0.0.0.0', () => {
   console.log(`Odisha Disaster Connect Backend listening on http://0.0.0.0:${PORT}`);

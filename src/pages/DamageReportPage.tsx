@@ -27,6 +27,7 @@ import { Button, Card, ErrorState, StatusBadge, TextArea, TextInput } from '../c
 import { useConnectivity } from '../context/ConnectivityContext';
 import { useLanguage } from '../i18n/LanguageContext';
 import { ROUTES } from '../routes/routes';
+import { type QueuedPhotoBlob } from '../services/offlineQueueService';
 import {
   submitDamageReport,
   type DamageCategory,
@@ -176,13 +177,27 @@ export function DamageReportPage() {
 
   const handleSubmit = async () => {
     if (!category || submitLockRef.current || submitting) return;
-    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    const saveOfflineDamage = async () => {
       const cid = clientRequestIdRef.current;
-      await addToQueue({
+      const tempReportId = `LOCAL-DMG-${String(Date.now()).slice(-6)}`;
+      const attachments: QueuedPhotoBlob[] = await Promise.all(
+        photos.map(async (p) => {
+          const ab = await p.file.arrayBuffer();
+          return {
+            id: p.id,
+            name: p.fileName,
+            type: p.file.type || 'image/jpeg',
+            sizeBytes: p.sizeBytes,
+            blob: new Blob([ab], { type: p.file.type || 'image/jpeg' }),
+          };
+        })
+      );
+      const queueRes = await addToQueue({
         id: cid,
         userId: user?.id ?? 'guest',
         formType: 'damage',
         clientRequestId: cid,
+        tempReportId,
         title: `${getRecoveryCategoryLabel(category, t)} — ${location.locality}`,
         payload: {
           category,
@@ -192,16 +207,45 @@ export function DamageReportPage() {
           whereHappened: whereHappened.trim() || location.locality.trim(),
           additionalDetails: additionalDetails.trim() || undefined,
         },
-        hasUnattachedFiles: photos.length > 0,
+        attachments,
+        photoCount: attachments.length,
         createdAt: new Date().toISOString(),
         attempts: 0,
         status: 'PENDING_SYNC',
       });
+      if (queueRes.quotaExceeded) {
+        await addToQueue({
+          id: cid,
+          userId: user?.id ?? 'guest',
+          formType: 'damage',
+          clientRequestId: cid,
+          tempReportId,
+          title: `${getRecoveryCategoryLabel(category, t)} — ${location.locality}`,
+          payload: {
+            category,
+            photos: [],
+            location,
+            whatHappened: whatHappened.trim(),
+            whereHappened: whereHappened.trim() || location.locality.trim(),
+            additionalDetails: additionalDetails.trim() || undefined,
+          },
+          photoCount: attachments.length,
+          hasUnattachedFiles: true,
+          createdAt: new Date().toISOString(),
+          attempts: 0,
+          status: 'PENDING_SYNC',
+        });
+      }
+      clientRequestIdRef.current = `dmg-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
       setSubmitResult({
         ok: false,
         reason: 'network_error',
         message: t.offline.draftSavedDesc,
       });
+    };
+
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      await saveOfflineDamage();
       return;
     }
 
@@ -217,6 +261,10 @@ export function DamageReportPage() {
         additionalDetails: additionalDetails.trim() || undefined,
         clientRequestId: clientRequestIdRef.current,
       });
+      if (!result.ok && result.reason === 'network_error') {
+        await saveOfflineDamage();
+        return;
+      }
       setSubmitResult(result);
       if (result.ok) {
         clientRequestIdRef.current = `dmg-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;

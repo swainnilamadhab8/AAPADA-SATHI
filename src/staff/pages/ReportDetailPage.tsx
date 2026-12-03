@@ -487,6 +487,11 @@ export function ReportDetailPage() {
                                       : ''
                                   }`
                                 : 'GPS metadata unavailable'}
+                              {report.aiAssistant.evidenceVerificationSummary.extractedGps.metadataAvailabilityLabel && (
+                                <span className="ml-1.5 text-[11px] text-slate-500">
+                                  ({report.aiAssistant.evidenceVerificationSummary.extractedGps.metadataAvailabilityLabel})
+                                </span>
+                              )}
                             </div>
                             <div>
                               <strong>Citizen-Submitted Coordinates:</strong>{' '}

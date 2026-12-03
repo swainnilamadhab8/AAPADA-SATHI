@@ -208,6 +208,25 @@ export function ReportDetailPage() {
                       </span>
                     </p>
                   )}
+                  {(report.assignedDepartment || report.assignedQueueRole) && (
+                    <p className="pt-1 text-slate-700">
+                      <strong>Assigned Desk:</strong>{' '}
+                      {report.assignedDepartment || report.assignedQueueRole}
+                      {report.assignedDepartment && report.assignedQueueRole
+                        ? ` (${report.assignedQueueRole})`
+                        : ''}
+                    </p>
+                  )}
+                  {report.latestUpdate && (
+                    <p className="text-slate-700">
+                      <strong>{t.myReports.latestUpdateLabel}:</strong> {report.latestUpdate}
+                    </p>
+                  )}
+                  {report.staffReviewNote && (
+                    <p className="text-slate-800 bg-slate-50 border border-slate-200 rounded-lg p-2 mt-1">
+                      <strong>{t.myReports.detailStaffNoteLabel}:</strong> {report.staffReviewNote}
+                    </p>
+                  )}
                 </div>
               </Card>
 

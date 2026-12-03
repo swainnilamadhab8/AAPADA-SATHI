@@ -24,7 +24,10 @@ export function PendingQueueCard() {
   ): { label: string; tone: StatusTone } => {
     switch (normalizeQueueStatus(itemStatus)) {
       case 'PENDING_SYNC':
-        return { label: t.offline.statusWaiting, tone: 'warning' };
+        return {
+          label: status === 'offline' ? t.offline.savedOfflineLabel : t.offline.statusWaiting,
+          tone: 'warning',
+        };
       case 'SYNCING':
         return { label: t.offline.syncingLabel, tone: 'info' };
       case 'SYNCED':

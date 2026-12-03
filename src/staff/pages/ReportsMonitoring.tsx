@@ -117,8 +117,8 @@ export function ReportsMonitoring() {
         const pa = PRIORITY_RANK[a.effectivePriority || 'normal'] ?? 3;
         const pb = PRIORITY_RANK[b.effectivePriority || 'normal'] ?? 3;
         if (pa !== pb) return pa - pb;
-        // Within each priority, oldest unhandled reports first
-        return new Date(a.submittedAt).getTime() - new Date(b.submittedAt).getTime();
+        // Within each priority, newest unhandled reports first
+        return new Date(b.submittedAt).getTime() - new Date(a.submittedAt).getTime();
       }
       const ta = new Date(a.submittedAt).getTime();
       const tb = new Date(b.submittedAt).getTime();

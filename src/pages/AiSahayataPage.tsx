@@ -145,6 +145,34 @@ export function AiSahayataPage() {
     const isEmergency = detectEmergencyKeywords(text);
     const detectedActions = detectRelevantQuickActions(text);
 
+    if (isEmergency && isOnline) {
+      const instantId = `a-emg-${Date.now()}`;
+      const instantText =
+        language === 'or'
+          ? 'ତୁରନ୍ତ ଜରୁରୀ ସହାୟତା: ଦୟାକରି ଏବେ ହିଁ 112 (ଜରୁରୀକାଳୀନ), 108 (ଆମ୍ବୁଲାନ୍ସ), 1070 (ରାଜ୍ୟ ହେଲ୍ପଲାଇନ୍) କିମ୍ବା 1077 (ଜିଲ୍ଲା ହେଲ୍ପଲାଇନ୍) କୁ କଲ୍ କରନ୍ତୁ। AI ସହାୟତା ଉଦ୍ଧାର ଦଳକୁ କଲ୍ କରିନାହିଁ — ଆପଣ ସିଧାସଳଖ କଲ୍ କରନ୍ତୁ।'
+          : 'Immediate Emergency Guidance: Please call 112 (Emergency), 108 (Ambulance), 1070 (State Disaster Helpline), or 1077 (District Helpline) right now. AI Sahayata has NOT contacted rescue services—please call directly if anyone is in immediate danger.';
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: instantId,
+          role: 'assistant',
+          text: instantText,
+          timestamp: formatTime(),
+          status: 'sent',
+          sourceName: language === 'or' ? 'ଯାଞ୍ଚିତ ଜରୁରୀକାଳୀନ ସୂଚନା' : 'Verified Emergency Contacts',
+          quickActions: detectedActions.length > 0 ? detectedActions : ['need_assistance', 'shelters'],
+          isEmergencyGuidance: true,
+        },
+      ]);
+      if (autoSpeakReplies && ttsSupported) {
+        setSpeakingId(instantId);
+        speakText(instantText, language, {
+          onEnd: () => setSpeakingId(null),
+          onError: () => setSpeakingId(null),
+        });
+      }
+    }
+
     if (!isOnline) {
       const matched = searchOfflineGuidance(text, language);
       const primary = matched[0] ?? OFFLINE_AI_TOPICS[0];

@@ -1,33 +1,22 @@
-# Architecture notes
+# Architecture & AI Technical Notes
 
-## Current boundaries
+## 1. Application Boundaries
+- **Citizen Frontend (`src/`)**: Vite + React 19 + TypeScript application. Shared state is managed via React Context (`AuthContext`, `LanguageContext`, `ConnectivityContext`, `AlertsContext`, `SheltersContext`, `AccessibilityContext`).
+- **Staff Portal (`src/staff/`)**: Isolated route tree (`/demo-staff/*`), auth context, and API service layer.
+- **Backend (`server/`)**: Plain Node.js HTTP server (`server/index.mjs`) with dedicated modules for AI (`aiEngine.mjs`, `groqClient.mjs`, `staffAiAssistant.mjs`, `staffPriorityEngine.mjs`, `staffAnalyticsEngine.mjs`, `staffClusterEngine.mjs`), evidence forensics (`aiAuthenticityDetector.mjs`), multipart parsing (`multipart.mjs`), and atomic JSON persistence (`store.mjs`).
 
-The frontend is a Vite and React application. Route pages compose feature components and call service modules for API and domain work. Shared citizen state is held in focused React Context providers; form and view-only state stays near the page or component that owns it.
+## 2. Database & Reliability (`server/store.mjs`)
+- `saveDb(db)` writes to `server/data/db.json.tmp`, refreshes `server/data/db.json.bak`, and atomically renames `db.json.tmp` to `db.json`.
+- `loadDb()` preserves any corrupted `db.json` as `db.json.corrupt.<timestamp>` and automatically restores from `db.json.bak` rather than overwriting data with empty seed records.
+- Concurrent report submissions use `makeUniqueId` (`Date.now()` + `crypto.randomBytes(3)`) and `clientRequestId` deduplication.
 
-The staff portal is kept under `src/staff/` with its own route tree, auth context, service layer, components, types, and stylesheet. Keep citizen and staff authentication and data access separate.
+## 3. Offline-First Architecture
+- **Service Worker (`public/sw.js`)**: Caches the app shell and Vite asset chunks for offline navigation.
+- **IndexedDB Queue (`src/services/offlineQueueService.ts` & `ConnectivityContext.tsx`)**: Stores queued guest reports and photo `Blob` attachments locally, recovers interrupted `SYNCING` items back to `PENDING_SYNC` after browser refresh, auto-syncs on `online` events, and preserves `clientRequestId` to prevent duplicate server submissions.
 
-The backend helpers for AI, evidence review, multipart parsing, locations, and local storage are separate modules. `server/index.mjs` still contains the HTTP server, middleware-like checks, and most citizen/staff endpoint handlers in one large request dispatcher.
-
-## Naming
-
-- React components, page components, and layouts: PascalCase filenames and exported component names.
-- Services, hooks, route helpers, and utility functions: camelCase filenames.
-- Feature-local types and helpers should stay with their feature unless shared by multiple features.
-
-## State
-
-React Context is used for cross-page state (authentication, language, alerts, shelters, connectivity, accessibility, and recovery). Prefer local React state for page-specific forms and transient UI. Add a state library only if shared workflows become difficult to follow with the current contexts.
-
-## Errors
-
-Services currently use a mix of result objects, thrown errors, cached results, and demo fallbacks. Preserve those user-facing offline behaviors when refactoring. A future API-client cleanup should standardize HTTP status handling and safe error messages without hiding failed writes behind demo data.
-
-## API growth plan
-
-For the next backend refactor, split `server/index.mjs` by API area (auth, citizen reports, staff operations, reference data) behind a shared request context for sessions, database access, uploads, and response helpers. Keep authorization checks at the server boundary. Move and verify one route group at a time; do not change response shapes during extraction.
-
-## Environment and storage
-
-`.env.example` documents local settings. Keep actual `.env` values outside version control. `VITE_*` configuration is visible to browsers and must never hold passwords or private API keys.
-
-The local store writes JSON records and uploaded photos to the project folder. That is useful for a prototype but is not durable multi-instance hosting storage. A hosted deployment needs a persistent database and object storage, plus production cookie, origin, and secret configuration.
+## 4. AI Pipeline (AI vs. Deterministic Logic)
+- **Hybrid Chat & Staff AI**:
+  - Citizen **AI Sahayata** uses Gemini (`gemini-3.5-flash-lite`) primary with Groq (`llama-3.3-70b-versatile`) fallback, plus immediate client-side emergency keyword detection (`detectEmergencyKeywords`) so life-safety numbers (`112`, `108`, `1070`, `1077`) appear without waiting for AI latency.
+  - **Staff AI** uses Groq primary with Gemini fallback for summaries, category suggestions, Odia-to-English translation, and priority explanations.
+- **Mandatory Human-in-the-Loop**: `staffPriorityEngine.mjs` combines deterministic rule scoring (`computeRulePriority`) with LLM output and enforces `requiresHumanReview: true` server-side regardless of model output.
+- **Evidence Verification**: `exifr` extracts EXIF/GPS metadata (3-way distinction: `metadata_available`, `metadata_missing`, `metadata_stripped_or_unsupported`); SHA-256 + structural bins detect duplicates; C2PA provenance inspection flags AI-generated suspicion; Gemini Vision checks damage relevance. Missing EXIF metadata never marks a report as fake.

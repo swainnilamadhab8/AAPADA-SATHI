@@ -97,6 +97,8 @@ function buildEvidenceVerificationSummary(report, missingInformation) {
     extractedGps: {
       gpsStatus: exif?.gpsStatus || (exifGpsFound ? 'GPS_FOUND' : 'GPS_NOT_FOUND'),
       gpsDetected: exifGpsFound,
+      metadataAvailability: exif?.metadataAvailability || (exifGpsFound ? 'metadata_available' : 'metadata_missing'),
+      metadataAvailabilityLabel: exif?.metadataAvailabilityLabel || (exifGpsFound ? 'Metadata available' : 'Metadata missing'),
       latitude: exifGpsFound ? exif.latitude : null,
       longitude: exifGpsFound ? exif.longitude : null,
       altitude: typeof exif?.altitude === 'number' ? exif.altitude : null,

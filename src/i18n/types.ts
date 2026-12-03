@@ -292,6 +292,9 @@ export interface TranslationDictionary {
     refreshBtn: string;
     tabActive: string;
     tabHistory: string;
+    tabUpdates: string;
+    emptyUpdatesTitle: string;
+    emptyUpdatesDesc: string;
     filterAll: string;
     severityCritical: string;
     severityWarning: string;
@@ -1081,6 +1084,7 @@ export interface TranslationDictionary {
     viewQueueBtn: string;
     syncNowBtn: string;
     syncingLabel: string;
+    savedOfflineLabel: string;
     syncedTitle: string;
     serverReportIdLabel: string;
     syncFailedLabel: string;

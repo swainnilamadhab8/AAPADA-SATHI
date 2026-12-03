@@ -83,6 +83,8 @@ export async function extractPhotoExifMetadata(buffer) {
     make: null,
     model: null,
     metadataStatus: 'parse_error',
+    metadataAvailability: 'metadata_stripped_or_unsupported',
+    metadataAvailabilityLabel: 'Metadata stripped or unsupported',
   };
 
   if (!buffer || buffer.length < 12 || imageFormat === 'unknown') {
@@ -101,6 +103,7 @@ export async function extractPhotoExifMetadata(buffer) {
     });
 
     if (!parsed) {
+      const isUnsupported = imageFormat === 'png' || imageFormat === 'webp';
       return {
         imageFormat,
         gpsStatus: 'GPS_NOT_FOUND',
@@ -114,6 +117,10 @@ export async function extractPhotoExifMetadata(buffer) {
         make: null,
         model: null,
         metadataStatus: 'missing',
+        metadataAvailability: isUnsupported ? 'metadata_stripped_or_unsupported' : 'metadata_missing',
+        metadataAvailabilityLabel: isUnsupported
+          ? 'Metadata stripped or unsupported'
+          : 'Metadata missing',
       };
     }
 
@@ -157,9 +164,12 @@ export async function extractPhotoExifMetadata(buffer) {
         make,
         model,
         metadataStatus: 'extracted',
+        metadataAvailability: 'metadata_available',
+        metadataAvailabilityLabel: 'Metadata available',
       };
     }
 
+    const hasCameraMeta = Boolean(dateTimeOriginal || dateTimeDigitized || make || model);
     return {
       imageFormat,
       gpsStatus: 'GPS_NOT_FOUND',
@@ -172,7 +182,17 @@ export async function extractPhotoExifMetadata(buffer) {
       capturedAt: dateTimeOriginal,
       make,
       model,
-      metadataStatus: dateTimeOriginal || make || model ? 'extracted_no_gps' : 'missing',
+      metadataStatus: hasCameraMeta ? 'extracted_no_gps' : 'missing',
+      metadataAvailability: hasCameraMeta
+        ? 'metadata_available'
+        : imageFormat === 'png' || imageFormat === 'webp'
+          ? 'metadata_stripped_or_unsupported'
+          : 'metadata_missing',
+      metadataAvailabilityLabel: hasCameraMeta
+        ? 'Metadata available (GPS missing)'
+        : imageFormat === 'png' || imageFormat === 'webp'
+          ? 'Metadata stripped or unsupported'
+          : 'Metadata missing',
     };
   } catch {
     return emptyError;
@@ -286,7 +306,7 @@ export function detectDuplicateImage(hashes, knownHashes = {}) {
       diff += Math.abs((hashes.structuralBins[i] || 0) - (meta.structuralBins[i] || 0));
     }
     // Very tight threshold so only near-identical re-encoded images are flagged
-    if (diff <= 6 && Math.abs((meta.sizeBytes || 0) - (hashes.sizeBytes || 0)) < 15000) {
+    if (diff <= 3 && Math.abs((meta.sizeBytes || 0) - (hashes.sizeBytes || 0)) < 2048) {
       return {
         isDuplicate: true,
         matchType: 'similar',
@@ -365,8 +385,21 @@ export function assessEvidence({
   if (duplicateInfo?.isDuplicate) {
     return {
       result: 'Possible Duplicate',
+      verificationStatus: 'needs_human_review',
+      requiresHumanReview: true,
       advisoryOnly: true,
       summary: 'A matching or visually similar image was found in previous submissions. Flagged for staff review.',
+    };
+  }
+
+  if (!aiAnalysis?.available) {
+    return {
+      result: 'Verification Pending',
+      verificationStatus: 'pending',
+      requiresHumanReview: true,
+      advisoryOnly: true,
+      summary:
+        'AI image verification service is currently unavailable. Report accepted with verification marked as pending for human staff review.',
     };
   }
 
@@ -375,12 +408,15 @@ export function assessEvidence({
     aiAuthenticity?.status === 'INCONCLUSIVE' ||
     (verifyLocation && locationComparison?.status === 'GPS_MISMATCH') ||
     (verifyLocation && locationComparison?.status === 'MANUAL_REVIEW') ||
-    aiAnalysis?.relevant === false
+    aiAnalysis?.relevant === false ||
+    aiAnalysis?.relevant === null
   ) {
     return {
       result: 'Needs Review',
+      verificationStatus: 'needs_human_review',
+      requiresHumanReview: true,
       advisoryOnly: true,
-      summary: 'Location mismatch, authenticity check, or damage relevance requires staff review.',
+      summary: 'Location mismatch, authenticity check, or damage relevance requires mandatory human staff review.',
     };
   }
 
@@ -393,12 +429,16 @@ export function assessEvidence({
     ) {
       return {
         result: 'Evidence Checks Passed',
+        verificationStatus: 'ai_checked',
+        requiresHumanReview: true,
         advisoryOnly: true,
         summary: 'Photo relevance, clarity, duplicate, and AI-authenticity checks passed. Authenticity remains an AI estimate.',
       };
     }
     return {
       result: 'Needs Review',
+      verificationStatus: 'needs_human_review',
+      requiresHumanReview: true,
       advisoryOnly: true,
       summary: 'One or more required photo checks did not pass.',
     };
@@ -407,14 +447,18 @@ export function assessEvidence({
   if (!exif?.gpsDetected || locationComparison?.status === 'GPS_UNAVAILABLE') {
     return {
       result: 'GPS Unavailable',
+      verificationStatus: 'needs_human_review',
+      requiresHumanReview: true,
       advisoryOnly: true,
-      summary: 'Photo does not contain GPS metadata. Report accepted for normal staff review.',
+      summary: 'Photo does not contain GPS metadata. Report accepted for normal human staff review.',
     };
   }
 
   if (locationComparison?.status === 'GPS_MATCH' && aiAnalysis?.available && aiAnalysis?.relevant === true) {
     return {
       result: 'Evidence Consistent',
+      verificationStatus: 'ai_checked',
+      requiresHumanReview: true,
       advisoryOnly: true,
       summary: 'Photo GPS matches reported location and AI analysis indicates relevant damage (advisory only).',
     };
@@ -422,6 +466,8 @@ export function assessEvidence({
 
   return {
     result: 'Needs Review',
+    verificationStatus: 'needs_human_review',
+    requiresHumanReview: true,
     advisoryOnly: true,
     summary: 'Partial verification signals available; manual staff review recommended.',
   };

@@ -32,7 +32,7 @@ const FILTER_OPTIONS: Array<{ id: QueueFilter; label: string }> = [
   { id: 'critical', label: 'Critical' },
   { id: 'high', label: 'High' },
   { id: 'medium', label: 'Medium' },
-  { id: 'normal', label: 'Normal' },
+  { id: 'normal', label: 'Low' },
   { id: 'new', label: 'New' },
   { id: 'in_progress', label: 'In Progress' },
   { id: 'waiting_for_info', label: 'Waiting for Information' },

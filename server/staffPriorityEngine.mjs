@@ -25,6 +25,44 @@ export function getReportSubmissionChannel(report) {
   return 'personal';
 }
 
+export function classifyIncomingReport(report) {
+  if (!report) {
+    return {
+      code: 'public_damage',
+      label: 'Public damage reports',
+      assignedStaffRole: 'Operations Officer',
+    };
+  }
+  const cat = String(report.category || '').toLowerCase();
+  const channel = getReportSubmissionChannel(report);
+  if (cat === 'missing_person' || report.missingPersonDetails) {
+    return {
+      code: 'missing_family_member',
+      label: 'Missing family member complaints',
+      assignedStaffRole: 'Administrator',
+    };
+  }
+  if (cat === 'emergency' || cat === 'assistance' || report.emergencyType) {
+    return {
+      code: 'emergency_assistance',
+      label: 'Emergency assistance',
+      assignedStaffRole: 'Operations Officer',
+    };
+  }
+  if (channel === 'personal' || cat === 'relief' || report.personalLossDetails) {
+    return {
+      code: 'personal_damage_relief',
+      label: 'Personal damage and relief applications',
+      assignedStaffRole: 'Administrator',
+    };
+  }
+  return {
+    code: 'public_damage',
+    label: 'Public damage reports',
+    assignedStaffRole: 'Operations Officer',
+  };
+}
+
 export function isResolvedStatus(status) {
   const s = String(status || '').toLowerCase();
   return s === 'resolved' || s === 'rejected' || s === 'closed' || s === 'referred_to_authority';
@@ -546,7 +584,7 @@ export function getEffectivePriority(report, clusterSize = 1) {
     explanation: rawAi.explanation || rawAi.reason || '',
     sourceLabel,
     urgencyIndicators: Array.isArray(rawAi.urgencyIndicators) ? rawAi.urgencyIndicators : [],
-    requiresHumanReview: typeof rawAi.requiresHumanReview === 'boolean' ? rawAi.requiresHumanReview : true,
+    requiresHumanReview: true,
     insufficientInformation: Boolean(rawAi.insufficientInformation),
     summary: rawAi.summary || `${report?.title || 'Citizen report'}: ${rawAi.reason || rawAi.explanation || ''}`,
     confidence: typeof rawAi.confidence === 'number' ? rawAi.confidence : null,
@@ -606,10 +644,10 @@ export function sortReportsByPriority(reports) {
     const bRank = PRIORITY_RANK[b.effectivePriority || 'normal'] ?? 3;
     if (aRank !== bRank) return aRank - bRank;
 
-    // Within same priority, older pending reports first
+    // Within same priority, newest pending reports first
     const aTime = new Date(a.submittedAt || 0).getTime();
     const bTime = new Date(b.submittedAt || 0).getTime();
-    return aTime - bTime;
+    return bTime - aTime;
   });
 }
 

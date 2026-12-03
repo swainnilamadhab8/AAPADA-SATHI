@@ -52,6 +52,10 @@ export interface CitizenReportRecord {
   submittedAt: string;
   updatedAt?: string;
   status: CitizenReportStatus;
+  assignedDepartment?: string;
+  assignedQueueRole?: string;
+  latestUpdate?: string;
+  staffReviewNote?: string;
   locationLabel?: string;
   latitude?: number;
   longitude?: number;

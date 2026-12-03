@@ -413,6 +413,39 @@ export async function verifyPhotoWithAi({
         : 'AI analysis is advisory only and cannot conclusively prove image authenticity.';
     message = aiVision.reason || '';
     verificationSource = 'gemini-vision';
+    if (aiAuthenticity?.status === 'ANALYSIS_UNAVAILABLE' && aiVision.aiGenerationAssessment) {
+      if (aiVision.aiGenerationAssessment === 'possible_ai_generated') {
+        aiAuthenticity = {
+          status: 'AI_GENERATION_SUSPECTED',
+          probability: aiVision.aiGenerationConfidence ?? null,
+          score: aiVision.aiGenerationConfidence ?? null,
+          category: 'ai_generated_suspected',
+          provider: 'gemini-vision-advisory',
+          indicators: [aiVision.aiGenerationReason || 'Visual synthetic artifacts noted by vision model'],
+          message: 'Advisory: Vision model flagged possible AI-generated visual cues. Mandatory human review required.',
+        };
+      } else if (aiVision.aiGenerationAssessment === 'inconclusive') {
+        aiAuthenticity = {
+          status: 'INCONCLUSIVE',
+          probability: aiVision.aiGenerationConfidence ?? null,
+          score: aiVision.aiGenerationConfidence ?? null,
+          category: 'inconclusive',
+          provider: 'gemini-vision-advisory',
+          indicators: aiVision.aiGenerationReason ? [aiVision.aiGenerationReason] : [],
+          message: 'Advisory: AI-generation assessment is inconclusive. Human review required.',
+        };
+      } else if (aiVision.aiGenerationAssessment === 'likely_original_camera_photo') {
+        aiAuthenticity = {
+          status: 'NO_SIGNALS_DETECTED',
+          probability: aiVision.aiGenerationConfidence ?? null,
+          score: aiVision.aiGenerationConfidence ?? null,
+          category: 'no_signals_detected',
+          provider: 'gemini-vision-advisory',
+          indicators: [],
+          message: 'No AI-generation visual signals detected (advisory only; not proof of authenticity).',
+        };
+      }
+    }
   } else {
     // Infer routing category from description/filename only if user picked 'other'
     const hint = `${fileName} ${description}`.toLowerCase();
@@ -600,12 +633,12 @@ ${
 - Explain what button or step to take next in plain words.`
     : `Be calm, practical, concise (under 130 words), and easy to read for rural and elderly citizens.`
 }
-You help citizens operate Odisha Disaster Connect: alerts, cyclone shelters, damage reports (house, tree, electric pole, road, flood), missing-person reports, relief assistance, emergency/recovery maps, shelter complaints, and switching English/Odia language.
+You help citizens in simple step-by-step words with cyclone preparedness, flood safety, finding cyclone shelters, emergency assistance, relief application procedures, reporting damage (house, crop, livestock, road, electric pole), missing family member reporting, post-disaster precautions, and choosing the right form category or fields in Odisha Disaster Connect.
 Current app context:
 - Active alerts: ${alertSummary || 'None'}
 - Open shelters (${openShelters.length}): ${shelterSummary || 'Check the Shelters page'}
-- Emergency numbers: 112 (Emergency), 1070 (State Helpline), 1077 (District Helpline), 108 (Ambulance).
-Safety rules: Prioritize immediate life safety. Never invent shelters, alerts, rescue availability, or guarantee relief/compensation approval.`;
+- Verified emergency numbers: 112 (National Emergency), 1070 (State Disaster Helpline), 1077 (District Helpline), 108 (Ambulance).
+Safety rules: Prioritize immediate life safety. Never invent government schemes, shelters, alerts, rescue availability, or relief eligibility rules. Never pretend you have contacted rescue services; tell citizens in immediate danger to call 112 or 108 directly.`;
 
   const runGroqFallback = async () => {
     if (!groqAvailable) return null;

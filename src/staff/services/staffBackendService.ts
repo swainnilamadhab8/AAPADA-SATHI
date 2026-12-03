@@ -76,6 +76,8 @@ export interface EvidenceVerificationSummary {
   extractedGps: {
     gpsStatus: string;
     gpsDetected: boolean;
+    metadataAvailability?: string;
+    metadataAvailabilityLabel?: string;
     latitude: number | null;
     longitude: number | null;
     altitude?: number | null;

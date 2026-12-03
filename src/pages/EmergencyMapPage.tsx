@@ -196,6 +196,7 @@ export function EmergencyMapPage() {
         >
           <p className="font-extrabold tracking-wide">{t.offline.offlineDemoMapLabel}</p>
           <p className="text-amber-900">{t.offline.cachedDataNotice}</p>
+          <p className="text-amber-900 font-medium">{t.offline.liveUnavailableNote}</p>
         </div>
       )}
 
@@ -244,6 +245,14 @@ export function EmergencyMapPage() {
           <MapPin className="h-3.5 w-3.5" aria-hidden="true" />
           <span>{t.map.useMyLocationOption}</span>
         </button>
+
+        {(locationState === 'denied' || locationState === 'unsupported') && (
+          <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
+            {language === 'or'
+              ? 'ଲୋକେସନ୍ ଅନୁମତି ଉପଲବ୍ଧ ନାହିଁ। ଦୟାକରି ଉପରୁ ଆପଣଙ୍କ ଆରମ୍ଭ ସ୍ଥାନ ବାଛନ୍ତୁ।'
+              : 'Location permission unavailable. Please select your starting area manually above.'}
+          </p>
+        )}
 
         <SearchableSelect
           label={t.map.toLabel}
@@ -365,6 +374,12 @@ export function EmergencyMapPage() {
                   </p>
                 )}
               </div>
+
+              <p className="text-[11px] text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
+                {language === 'or'
+                  ? 'ସତର୍କତା: ମାନଚିତ୍ରରେ ଦେଖାଯାଉଥିବା ରାସ୍ତା ସମ୍ପୂର୍ଣ୍ଣ ସୁରକ୍ଷିତ ବୋଲି ଗ୍ୟାରେଣ୍ଟି ନୁହେଁ। ସ୍ଥାନୀୟ ବନ୍ୟା ଓ ରାସ୍ତା ସ୍ଥିତି ଯାଞ୍ଚ କରି OSDMA/ପୋଲିସ୍ ନିର୍ଦ୍ଦେଶ ମାନନ୍ତୁ।'
+                  : 'Advisory notice: Displaying a route does not guarantee road safety. Verify local flood/road conditions and follow OSDMA or police instructions.'}
+              </p>
 
               {routeResult.alternativeRoute && (
                 <div className="grid grid-cols-2 gap-2">
