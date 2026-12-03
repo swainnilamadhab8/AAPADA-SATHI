@@ -398,6 +398,11 @@ export function ReportDetailPage() {
                         <p>
                           <strong>Extracted Location:</strong> {report.aiAssistant.extractedLocation}
                         </p>
+                        <p>
+                          <strong>Suggested Priority:</strong>{' '}
+                          {report.aiAssistant.suggestedPriority.toUpperCase()} —{' '}
+                          {report.aiAssistant.priorityReason}
+                        </p>
                       </div>
 
                       <div className="rounded-xl bg-white border border-slate-200 p-3 space-y-1">
