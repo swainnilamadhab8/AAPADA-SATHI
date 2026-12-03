@@ -453,8 +453,8 @@ export async function assessReportPriorityWithGemini(report, clusterSize = 1) {
       reason: finalReason,
       explanation: finalReason,
       urgencyIndicators,
-      requiresHumanReview:
-        typeof parsed?.requiresHumanReview === 'boolean' ? parsed.requiresHumanReview : true,
+      // Always enforce human review regardless of model output
+      requiresHumanReview: true,
       insufficientInformation:
         typeof parsed?.insufficientInformation === 'boolean'
           ? parsed.insufficientInformation
