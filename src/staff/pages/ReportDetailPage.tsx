@@ -474,10 +474,28 @@ export function ReportDetailPage() {
                               {report.aiAssistant.evidenceVerificationSummary.supportingDocumentStatus}
                             </div>
                             <div>
-                              <strong>Extracted EXIF GPS:</strong>{' '}
+                              <strong>EXIF GPS Coordinates:</strong>{' '}
                               {report.aiAssistant.evidenceVerificationSummary.extractedGps.gpsDetected
-                                ? `${report.aiAssistant.evidenceVerificationSummary.extractedGps.latitude?.toFixed(5)}, ${report.aiAssistant.evidenceVerificationSummary.extractedGps.longitude?.toFixed(5)}`
-                                : 'GPS metadata unavailable in image'}
+                                ? `${report.aiAssistant.evidenceVerificationSummary.extractedGps.latitude?.toFixed(5)}, ${report.aiAssistant.evidenceVerificationSummary.extractedGps.longitude?.toFixed(5)}${
+                                    typeof report.aiAssistant.evidenceVerificationSummary.extractedGps.altitude === 'number'
+                                      ? ` (Alt: ${report.aiAssistant.evidenceVerificationSummary.extractedGps.altitude}m)`
+                                      : ''
+                                  }`
+                                : 'GPS metadata unavailable'}
+                            </div>
+                            <div>
+                              <strong>Citizen-Submitted Coordinates:</strong>{' '}
+                              {report.aiAssistant.evidenceVerificationSummary.submittedCoordinates
+                                ? `${report.aiAssistant.evidenceVerificationSummary.submittedCoordinates.latitude.toFixed(5)}, ${report.aiAssistant.evidenceVerificationSummary.submittedCoordinates.longitude.toFixed(5)} (${report.aiAssistant.evidenceVerificationSummary.submittedCoordinates.source})`
+                                : typeof report.latitude === 'number' && typeof report.longitude === 'number'
+                                  ? `${report.latitude.toFixed(5)}, ${report.longitude.toFixed(5)}`
+                                  : 'Not provided'}
+                            </div>
+                            <div>
+                              <strong>GPS Text Detected (OCR):</strong>{' '}
+                              {report.aiAssistant.evidenceVerificationSummary.ocrGpsText
+                                ? `${report.aiAssistant.evidenceVerificationSummary.ocrGpsText} (OCR overlay text — not EXIF)`
+                                : 'None detected'}
                             </div>
                             <div>
                               <strong>Location Comparison:</strong>{' '}
@@ -485,10 +503,33 @@ export function ReportDetailPage() {
                                 ? `${report.aiAssistant.evidenceVerificationSummary.locationComparison.status} (${report.aiAssistant.evidenceVerificationSummary.locationComparison.distanceLabel})`
                                 : report.aiAssistant.evidenceVerificationSummary.locationComparison.status}
                             </div>
-                            {report.aiAssistant.evidenceVerificationSummary.extractedGps.capturedAt && (
+                            <div>
+                              <strong>Capture Timestamp (DateTimeOriginal):</strong>{' '}
+                              {report.aiAssistant.evidenceVerificationSummary.extractedGps.dateTimeOriginal ||
+                                report.aiAssistant.evidenceVerificationSummary.extractedGps.capturedAt ||
+                                'Original capture time unavailable'}
+                            </div>
+                            <div>
+                              <strong>Upload Time:</strong>{' '}
+                              {report.aiAssistant.evidenceVerificationSummary.uploadedAt ||
+                                report.submittedAt}
+                            </div>
+                            {(report.aiAssistant.evidenceVerificationSummary.extractedGps.make ||
+                              report.aiAssistant.evidenceVerificationSummary.extractedGps.model) && (
                               <div>
-                                <strong>Capture Timestamp:</strong>{' '}
-                                {report.aiAssistant.evidenceVerificationSummary.extractedGps.capturedAt}
+                                <strong>Camera Make / Model:</strong>{' '}
+                                {[
+                                  report.aiAssistant.evidenceVerificationSummary.extractedGps.make,
+                                  report.aiAssistant.evidenceVerificationSummary.extractedGps.model,
+                                ]
+                                  .filter(Boolean)
+                                  .join(' ')}
+                              </div>
+                            )}
+                            {report.aiAssistant.evidenceVerificationSummary.extractedGps.dateTimeDigitized && (
+                              <div>
+                                <strong>DateTimeDigitized:</strong>{' '}
+                                {report.aiAssistant.evidenceVerificationSummary.extractedGps.dateTimeDigitized}
                               </div>
                             )}
                             {report.aiAssistant.evidenceVerificationSummary.duplicateCheck.isDuplicate && (

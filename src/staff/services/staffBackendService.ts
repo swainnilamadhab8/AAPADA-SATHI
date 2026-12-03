@@ -78,7 +78,12 @@ export interface EvidenceVerificationSummary {
     gpsDetected: boolean;
     latitude: number | null;
     longitude: number | null;
+    altitude?: number | null;
+    dateTimeOriginal?: string | null;
+    dateTimeDigitized?: string | null;
     capturedAt: string | null;
+    make?: string | null;
+    model?: string | null;
     deviceGpsFallback?: {
       latitude: number;
       longitude: number;
@@ -86,6 +91,13 @@ export interface EvidenceVerificationSummary {
       source?: string;
     } | null;
   };
+  submittedCoordinates?: {
+    latitude: number;
+    longitude: number;
+    source: string;
+  } | null;
+  ocrGpsText?: string | null;
+  uploadedAt?: string | null;
   locationComparison: {
     status: string;
     distanceMeters: number | null;

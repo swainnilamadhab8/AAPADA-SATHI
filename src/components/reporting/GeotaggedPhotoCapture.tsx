@@ -159,7 +159,7 @@ export function GeotaggedPhotoCapture({
         nextMeta = {
           latitude: clientExif.latitude,
           longitude: clientExif.longitude,
-          capturedAt: clientExif.capturedAt || new Date(file.lastModified || Date.now()).toISOString(),
+          capturedAt: clientExif.capturedAt || null,
           gpsAccuracyMeters: null,
           gpsSource: 'exif',
         };
@@ -169,7 +169,7 @@ export function GeotaggedPhotoCapture({
           nextMeta = {
             latitude: devicePos.latitude,
             longitude: devicePos.longitude,
-            capturedAt: clientExif.capturedAt || devicePos.capturedAt,
+            capturedAt: clientExif.capturedAt || null,
             gpsAccuracyMeters: devicePos.accuracy,
             gpsSource: 'browser_geolocation',
           };

@@ -105,12 +105,12 @@ export async function extractClientPhotoExif(file: File): Promise<ClientExifResu
       lon <= 180 &&
       !(lat === 0 && lon === 0);
 
-    const rawDate = parsed.DateTimeOriginal ?? parsed.CreateDate ?? parsed.ModifyDate ?? null;
+    const rawDate = parsed.DateTimeOriginal ?? null;
     const capturedAt =
-      rawDate instanceof Date
+      rawDate instanceof Date && !Number.isNaN(rawDate.getTime())
         ? rawDate.toISOString()
-        : typeof rawDate === 'string'
-          ? rawDate
+        : typeof rawDate === 'string' && rawDate.trim()
+          ? rawDate.trim()
           : null;
 
     if (validCoords) {

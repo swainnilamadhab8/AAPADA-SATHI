@@ -220,7 +220,8 @@ Return ONLY valid JSON with these exact keys:
   "severity": "low | medium | high | critical",
   "aiGenerationAssessment": "likely_original_camera_photo | possible_ai_generated | inconclusive",
   "aiGenerationConfidence": 0.0,
-  "aiGenerationReason": "brief visual cue note"
+  "aiGenerationReason": "brief visual cue note",
+  "ocrGpsText": "exact visible GPS coordinate or timestamp watermark text in the image if any, otherwise null"
 }`;
 
   try {
@@ -296,6 +297,12 @@ export async function verifyPhotoWithAi({
       fileName,
     }),
   ]);
+  if (exif) {
+    const ext = fileName.includes('.') ? fileName.split('.').pop().toLowerCase() : exif.imageFormat;
+    console.info(
+      `[EXIF-DIAG] ext=${ext} format=${exif.imageFormat} mime=${sig || mimeType || 'unknown'} sizeBytes=${buffer?.length || 0} gpsStatus=${exif.gpsStatus} dateTimeOriginal=${Boolean(exif.dateTimeOriginal)} makeModel=${Boolean(exif.make || exif.model)} processing=original_preserved_no_reencode`
+    );
+  }
   let aiAuthenticity = detectedAuthenticity;
   const locationComparison = verifyLocation ? compareReportLocation(exif, reportLocation) : null;
 
@@ -446,6 +453,10 @@ export async function verifyPhotoWithAi({
     uncertainty,
     verificationSource,
     message,
+    ocrGpsText:
+      typeof aiVision?.ocrGpsText === 'string' && aiVision.ocrGpsText.trim() && aiVision.ocrGpsText.trim() !== 'null'
+        ? aiVision.ocrGpsText.trim()
+        : null,
     structured: aiVision || null,
   };
 

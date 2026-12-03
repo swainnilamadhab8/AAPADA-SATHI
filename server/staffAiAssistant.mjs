@@ -98,7 +98,12 @@ function buildEvidenceVerificationSummary(report, missingInformation) {
       gpsDetected: exifGpsFound,
       latitude: exifGpsFound ? exif.latitude : null,
       longitude: exifGpsFound ? exif.longitude : null,
-      capturedAt: exif?.capturedAt || photoMeta?.capturedAt || null,
+      altitude: typeof exif?.altitude === 'number' ? exif.altitude : null,
+      dateTimeOriginal: exif?.dateTimeOriginal || null,
+      dateTimeDigitized: exif?.dateTimeDigitized || null,
+      capturedAt: exif?.dateTimeOriginal || null,
+      make: exif?.make || null,
+      model: exif?.model || null,
       deviceGpsFallback:
         !exifGpsFound && typeof photoMeta?.latitude === 'number' && typeof photoMeta?.longitude === 'number'
           ? {
@@ -109,6 +114,22 @@ function buildEvidenceVerificationSummary(report, missingInformation) {
             }
           : null,
     },
+    submittedCoordinates:
+      typeof report.latitude === 'number' && typeof report.longitude === 'number'
+        ? {
+            latitude: report.latitude,
+            longitude: report.longitude,
+            source: photoMeta?.gpsSource || 'report_location',
+          }
+        : null,
+    ocrGpsText:
+      aiAnalysis?.ocrGpsText ||
+      (typeof aiAnalysis?.structured?.ocrGpsText === 'string' &&
+      aiAnalysis.structured.ocrGpsText.trim() &&
+      aiAnalysis.structured.ocrGpsText.trim() !== 'null'
+        ? aiAnalysis.structured.ocrGpsText.trim()
+        : null),
+    uploadedAt: report.evidence?.[0]?.uploadedAt || report.submittedAt || null,
     locationComparison: {
       status: locCmp?.status || (exifGpsFound ? 'MANUAL_REVIEW' : 'GPS_UNAVAILABLE'),
       distanceMeters: typeof locCmp?.distanceMeters === 'number' ? locCmp.distanceMeters : null,

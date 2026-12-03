@@ -33,32 +33,65 @@ function hasCorruptedExifBuffer(buffer) {
   return false;
 }
 
+function detectBufferImageFormat(buffer) {
+  if (!buffer || buffer.length < 12) return 'unknown';
+  if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) return 'jpeg';
+  if (
+    buffer[0] === 0x89 &&
+    buffer[1] === 0x50 &&
+    buffer[2] === 0x4e &&
+    buffer[3] === 0x47
+  ) {
+    return 'png';
+  }
+  if (
+    buffer.slice(0, 4).toString('ascii') === 'RIFF' &&
+    buffer.slice(8, 12).toString('ascii') === 'WEBP'
+  ) {
+    return 'webp';
+  }
+  return 'unknown';
+}
+
+function toIsoDateOrNull(rawDate) {
+  if (rawDate instanceof Date && !Number.isNaN(rawDate.getTime())) {
+    return rawDate.toISOString();
+  }
+  if (typeof rawDate === 'string' && rawDate.trim()) {
+    return rawDate.trim();
+  }
+  return null;
+}
+
 /**
- * Extracts EXIF GPS coordinates and capture timestamp using exifr.
- * Never fabricates coordinates; distinguishes GPS_NOT_FOUND from GPS_READ_ERROR.
+ * Extracts EXIF GPS coordinates, altitude, original/digitized timestamps, and camera make/model
+ * from the raw original image buffer using exifr.
+ * Never fabricates coordinates or timestamps; distinguishes GPS_NOT_FOUND from GPS_READ_ERROR.
  */
 export async function extractPhotoExifMetadata(buffer) {
-  if (!buffer || buffer.length < 12) {
-    return {
-      gpsStatus: 'GPS_READ_ERROR',
-      gpsDetected: false,
-      latitude: null,
-      longitude: null,
-      capturedAt: null,
-      metadataStatus: 'parse_error',
-    };
+  const imageFormat = detectBufferImageFormat(buffer);
+  const emptyError = {
+    imageFormat,
+    gpsStatus: 'GPS_READ_ERROR',
+    gpsDetected: false,
+    latitude: null,
+    longitude: null,
+    altitude: null,
+    dateTimeOriginal: null,
+    dateTimeDigitized: null,
+    capturedAt: null,
+    make: null,
+    model: null,
+    metadataStatus: 'parse_error',
+  };
+
+  if (!buffer || buffer.length < 12 || imageFormat === 'unknown') {
+    return emptyError;
   }
 
   try {
-    if (hasCorruptedExifBuffer(buffer)) {
-      return {
-        gpsStatus: 'GPS_READ_ERROR',
-        gpsDetected: false,
-        latitude: null,
-        longitude: null,
-        capturedAt: null,
-        metadataStatus: 'parse_error',
-      };
+    if (imageFormat === 'jpeg' && hasCorruptedExifBuffer(buffer)) {
+      return emptyError;
     }
 
     const parsed = await exifr.parse(buffer, {
@@ -69,11 +102,17 @@ export async function extractPhotoExifMetadata(buffer) {
 
     if (!parsed) {
       return {
+        imageFormat,
         gpsStatus: 'GPS_NOT_FOUND',
         gpsDetected: false,
         latitude: null,
         longitude: null,
+        altitude: null,
+        dateTimeOriginal: null,
+        dateTimeDigitized: null,
         capturedAt: null,
+        make: null,
+        model: null,
         metadataStatus: 'missing',
       };
     }
@@ -91,42 +130,52 @@ export async function extractPhotoExifMetadata(buffer) {
       lon <= 180 &&
       !(lat === 0 && lon === 0);
 
-    const rawDate = parsed.DateTimeOriginal ?? parsed.CreateDate ?? parsed.ModifyDate ?? null;
-    const capturedAt =
-      rawDate instanceof Date
-        ? rawDate.toISOString()
-        : typeof rawDate === 'string'
-          ? rawDate
-          : null;
+    const rawAlt = parsed.GPSAltitude ?? parsed.altitude ?? null;
+    const altitude =
+      typeof rawAlt === 'number' && Number.isFinite(rawAlt)
+        ? Math.round(rawAlt * 100) / 100
+        : null;
+
+    // Strictly use DateTimeOriginal for capturedAt (never CreateDate/ModifyDate/upload time)
+    const dateTimeOriginal = toIsoDateOrNull(parsed.DateTimeOriginal);
+    const dateTimeDigitized = toIsoDateOrNull(parsed.DateTimeDigitized ?? parsed.CreateDate);
+    const make = typeof parsed.Make === 'string' && parsed.Make.trim() ? parsed.Make.trim() : null;
+    const model =
+      typeof parsed.Model === 'string' && parsed.Model.trim() ? parsed.Model.trim() : null;
 
     if (validCoords) {
       return {
+        imageFormat,
         gpsStatus: 'GPS_FOUND',
         gpsDetected: true,
         latitude: Math.round(lat * 1_000_000) / 1_000_000,
         longitude: Math.round(lon * 1_000_000) / 1_000_000,
-        capturedAt,
+        altitude,
+        dateTimeOriginal,
+        dateTimeDigitized,
+        capturedAt: dateTimeOriginal,
+        make,
+        model,
         metadataStatus: 'extracted',
       };
     }
 
     return {
+      imageFormat,
       gpsStatus: 'GPS_NOT_FOUND',
       gpsDetected: false,
       latitude: null,
       longitude: null,
-      capturedAt,
-      metadataStatus: capturedAt ? 'extracted' : 'missing',
+      altitude,
+      dateTimeOriginal,
+      dateTimeDigitized,
+      capturedAt: dateTimeOriginal,
+      make,
+      model,
+      metadataStatus: dateTimeOriginal || make || model ? 'extracted_no_gps' : 'missing',
     };
   } catch {
-    return {
-      gpsStatus: 'GPS_READ_ERROR',
-      gpsDetected: false,
-      latitude: null,
-      longitude: null,
-      capturedAt: null,
-      metadataStatus: 'parse_error',
-    };
+    return emptyError;
   }
 }
 
