@@ -43,6 +43,7 @@ export function VoiceConversationController({
     supported,
     status,
     errorCode,
+    interimText,
     previewText,
     setPreviewText,
     start,
@@ -199,6 +200,14 @@ export function VoiceConversationController({
             </button>
           )}
 
+          {isListening && interimText && (
+            <p
+              aria-live="polite"
+              className="w-full rounded-xl border border-royal-200 bg-royal-50/70 px-3 py-2 text-sm text-navy-900 text-center"
+            >
+              {interimText}
+            </p>
+          )}
           <p className="text-xs font-semibold text-slate-600 text-center">
             {isListening
               ? isOr

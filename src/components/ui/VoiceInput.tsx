@@ -39,6 +39,7 @@ export function VoiceInput({
     errorCode,
     speechLang,
     setSpeechLang,
+    interimText,
     previewText,
     setPreviewText,
     start,
@@ -181,6 +182,19 @@ export function VoiceInput({
           </div>
         )}
       </div>
+
+      {/* Live Partial Transcription Preview */}
+      {isListening && interimText && (
+        <div
+          aria-live="polite"
+          className="rounded-xl border border-royal-200 bg-royal-50/60 px-3 py-2 text-sm text-navy-900"
+        >
+          <span className="text-[11px] font-bold uppercase tracking-wide text-royal-700 block mb-0.5">
+            {language === 'or' ? 'ଶୁଣୁଛି (ଆଂଶିକ ଲେଖା)...' : 'Listening (live)...'}
+          </span>
+          <span>{interimText}</span>
+        </div>
+      )}
 
       {/* Recognized Text Review & Edit Panel (prevents overwriting without consent) */}
       {isReview && (
