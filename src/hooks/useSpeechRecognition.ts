@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Language } from '../i18n/types';
-import { transcribeVoiceClip } from '../services/voiceTranscriptionService';
+import { transcribeVoiceClip, transliterateOdiaText } from '../services/voiceTranscriptionService';
 
 export type VoiceRecognitionStatus =
   | 'idle'
@@ -367,15 +367,30 @@ export function useSpeechRecognition({
           finalizedByEvent = true;
         };
 
-        recognition.onend = () => {
+        recognition.onend = async () => {
           clearWatchdog();
           if (sessionId !== activeIdRef.current || finalizedByEvent) return;
-          const combined = appendSpeechText(finalTranscriptRef.current, interimTextRef.current).trim();
+          let combined = appendSpeechText(finalTranscriptRef.current, interimTextRef.current).trim();
           setInterimText('');
           if (!combined) {
             setErrorCode('no-speech');
             setStatus('error');
             return;
+          }
+          // If Odia mode received Romanized/ASCII text from browser Web Speech API,
+          // convert it to native Odia Unicode script via language-aware transliteration.
+          if (speechLang === 'or' && !/[\u0B00-\u0B7F]/.test(combined)) {
+            setStatus('processing');
+            try {
+              const converted = await transliterateOdiaText(combined, endpointPath);
+              if (sessionId !== activeIdRef.current) return;
+              combined = converted.transcript;
+            } catch {
+              if (sessionId !== activeIdRef.current) return;
+              setErrorCode('language-not-supported');
+              setStatus('error');
+              return;
+            }
           }
           setDetectedLanguage(speechLang);
           if (requireReview) {

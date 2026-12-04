@@ -787,9 +787,13 @@ The speaker may speak Odia (including regional coastal/western/southern Odisha a
 Target output language: ${isOr ? 'Odia in standard Odia Unicode script (ଓଡ଼ିଆ) — NEVER Romanized Odia' : 'clear, natural English'}.
 
 Tasks:
-1. Transcribe the spoken words accurately (or normalize the provided raw speech text).
+1. Transcribe the spoken words accurately (or restore Romanized Odia speech text into Odia Unicode).
 2. Fix obvious speech-to-text errors using disaster-relief context (locations in Odisha, flood, cyclone, shelter, damage, missing person, volunteer tasks).
-3. Translate/convert the intended meaning into ${isOr ? 'natural, readable Odia Unicode script (ଓଡ଼ିଆ)' : 'clear, natural English'} without blind literal word-by-word translation.
+3. ${
+    isOr
+      ? 'Output Odia words strictly in native Odia Unicode script (ଓଡ଼ିଆ), NEVER Romanized Odia. NEVER translate Odia speech into English. For mixed Odia-English speech, keep English technical terms while writing Odia words in Odia Unicode script.'
+      : 'Output English speech in clear, natural English. NEVER convert English speech into Odia.'
+  }
 4. If the audio contains only silence, background noise, or no intelligible speech, set hasSpeech to false and leave transcript empty.
 
 Respond ONLY with valid JSON:
