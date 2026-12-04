@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Language } from '../i18n/types';
-import { transcribeVoiceClip, transliterateOdiaText } from '../services/voiceTranscriptionService';
+import { transcribeVoiceClip } from '../services/voiceTranscriptionService';
 
 export type VoiceRecognitionStatus =
   | 'idle'
@@ -288,10 +288,12 @@ export function useSpeechRecognition({
     const bcpLang = speechLang === 'or' ? 'or-IN' : 'en-IN';
     const SpeechCtor = getWebSpeechCtor();
 
-    // Prefer streaming browser-native Web Speech API for near real-time partial results
-    if (SpeechCtor && !unsupportedWebSpeechLangs.has(bcpLang)) {
+    // For Odia ('or'), route directly to the backend 16 kHz WAV Odia ASR pipeline
+    // (browser Web Speech API lacks reliable or-IN support and often outputs Romanized/English text).
+    // For English ('en'), prefer streaming browser-native Web Speech API for near real-time partial results.
+    if (speechLang === 'en' && SpeechCtor && !unsupportedWebSpeechLangs.has(bcpLang)) {
       try {
-        const recognition = recognitionRef.current || new SpeechCtor();
+        const recognition = new SpeechCtor();
         recognitionRef.current = recognition;
         recognition.lang = bcpLang;
         recognition.continuous = true;
@@ -367,30 +369,15 @@ export function useSpeechRecognition({
           finalizedByEvent = true;
         };
 
-        recognition.onend = async () => {
+        recognition.onend = () => {
           clearWatchdog();
           if (sessionId !== activeIdRef.current || finalizedByEvent) return;
-          let combined = appendSpeechText(finalTranscriptRef.current, interimTextRef.current).trim();
+          const combined = appendSpeechText(finalTranscriptRef.current, interimTextRef.current).trim();
           setInterimText('');
           if (!combined) {
             setErrorCode('no-speech');
             setStatus('error');
             return;
-          }
-          // If Odia mode received Romanized/ASCII text from browser Web Speech API,
-          // convert it to native Odia Unicode script via language-aware transliteration.
-          if (speechLang === 'or' && !/[\u0B00-\u0B7F]/.test(combined)) {
-            setStatus('processing');
-            try {
-              const converted = await transliterateOdiaText(combined, endpointPath);
-              if (sessionId !== activeIdRef.current) return;
-              combined = converted.transcript;
-            } catch {
-              if (sessionId !== activeIdRef.current) return;
-              setErrorCode('language-not-supported');
-              setStatus('error');
-              return;
-            }
           }
           setDetectedLanguage(speechLang);
           if (requireReview) {
