@@ -3979,6 +3979,47 @@ const server = http.createServer(async (req, res) => {
       return sendJson(req, res, 200, PROTOTYPE_ODISHA_LOCATIONS);
     }
 
+    if (req.method === 'GET' && pathname === '/api/citizen/reverse-geocode') {
+      const lat = Number(url.searchParams.get('lat'));
+      const lon = Number(url.searchParams.get('lon'));
+      if (!Number.isFinite(lat) || !Number.isFinite(lon) || lat < -90 || lat > 90 || lon < -180 || lon > 180) {
+        return sendJson(req, res, 400, { error: 'Invalid coordinates' });
+      }
+      try {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 7000);
+        const nomUrl = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lon)}&zoom=16&addressdetails=1`;
+        const nomRes = await fetch(nomUrl, {
+          headers: { 'User-Agent': 'AapadaSathi/1.0 (Odisha Disaster Connect)', Accept: 'application/json' },
+          signal: controller.signal,
+        });
+        clearTimeout(timer);
+        if (nomRes.ok) {
+          const data = await nomRes.json();
+          const addr = data?.address || {};
+          const village = addr.village || addr.hamlet || addr.suburb || addr.neighbourhood || addr.locality || '';
+          const gpOrTown = addr.town || addr.city_district || addr.municipality || '';
+          const block = addr.county || addr.subdistrict || addr.state_district || '';
+          const district = addr.state_district || addr.city || addr.district || '';
+          const state = addr.state || 'Odisha';
+          const parts = [...new Set([village, gpOrTown, block, district, state].map((s) => String(s || '').trim()).filter(Boolean))];
+          const placeName = parts.length > 0 ? parts.join(', ') : String(data?.display_name || 'Odisha');
+          return sendJson(req, res, 200, {
+            ok: true,
+            placeName,
+            village: village || undefined,
+            gp: gpOrTown || undefined,
+            block: block || undefined,
+            district: district || undefined,
+            state,
+          });
+        }
+      } catch {
+        // Fall through to safe fallback
+      }
+      return sendJson(req, res, 200, { ok: false, placeName: 'Odisha (Detected Area)', state: 'Odisha' });
+    }
+
     if (req.method === 'GET' && pathname === '/api/citizen/profile') {
       if (!sessionUser) return sendJson(req, res, 401, { error: 'Unauthorized' });
       const user = db.users.find((u) => u.id === sessionUser.id);

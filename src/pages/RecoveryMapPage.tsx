@@ -329,6 +329,7 @@ export function RecoveryMapPage() {
             blockedEdgeIds={blockedEdgeIds}
             startNodeId={startNodeId}
             endNodeId={endNodeId}
+            hideCoordinates
             onSelectDestination={(nodeId) => setEndNodeId(nodeId)}
             onRecenter={requestLocation}
             onOpenReportDetails={(r) => navigate(recoveryDetailPath(r.id))}

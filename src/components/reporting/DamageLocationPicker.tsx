@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Crosshair, MapPin } from 'lucide-react';
 import { useLanguage } from '../../i18n/LanguageContext';
 import type { DamageLocation } from '../../services/damageReportService';
+import { reverseGeocodeCoordinates } from '../../services/locationDirectoryService';
 import { Button, Card, TextInput } from '../ui';
 
 export interface DamageLocationPickerProps {
@@ -15,8 +16,9 @@ export function DamageLocationPicker({
   onChange,
   error,
 }: DamageLocationPickerProps) {
-  const { t } = useLanguage();
-  const [gpsStatus, setGpsStatus] = useState<'idle' | 'loading' | 'denied'>('idle');
+  const { language, t } = useLanguage();
+  const isOr = language === 'or';
+  const [gpsStatus, setGpsStatus] = useState<'idle' | 'loading' | 'detected' | 'approx' | 'denied'>('idle');
   const [showMapGrid, setShowMapGrid] = useState(false);
   const [pinPercent, setPinPercent] = useState<{ x: number; y: number } | null>(null);
 
@@ -27,33 +29,37 @@ export function DamageLocationPicker({
     }
     setGpsStatus('loading');
     navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        setGpsStatus('idle');
+      async (pos) => {
+        const lat = pos.coords.latitude;
+        const lon = pos.coords.longitude;
+        const isApproximate = typeof pos.coords.accuracy === 'number' && pos.coords.accuracy > 5000;
+        const geo = await reverseGeocodeCoordinates(lat, lon);
+        setGpsStatus(isApproximate ? 'approx' : 'detected');
         onChange({
           mode: 'gps',
-          locality:
-            value.locality ||
-            `${pos.coords.latitude.toFixed(4)}, ${pos.coords.longitude.toFixed(4)}`,
-          latitude: pos.coords.latitude,
-          longitude: pos.coords.longitude,
+          locality: geo.placeName || value.locality || 'Odisha',
+          latitude: lat,
+          longitude: lon,
         });
       },
       () => setGpsStatus('denied'),
-      { timeout: 8000 }
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
     );
   };
 
-  const handleMapClick = (e: React.MouseEvent<HTMLDivElement>) => {
+  const handleMapClick = async (e: React.MouseEvent<HTMLDivElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
     const x = Math.round(((e.clientX - rect.left) / rect.width) * 100);
     const y = Math.round(((e.clientY - rect.top) / rect.height) * 100);
     setPinPercent({ x, y });
-    // Map tap records relative coordinates within Odisha bounding box only if user explicitly taps
+    // Map tap records relative coordinates within Odisha bounding box internally
     const lat = Number((19.0 + ((100 - y) / 100) * 3.0).toFixed(4));
     const lon = Number((83.5 + (x / 100) * 3.5).toFixed(4));
+    const geo = await reverseGeocodeCoordinates(lat, lon);
+    setGpsStatus('detected');
     onChange({
       mode: 'map',
-      locality: value.locality || `${lat}, ${lon}`,
+      locality: geo.placeName || value.locality || 'Odisha',
       latitude: lat,
       longitude: lon,
     });
@@ -83,6 +89,22 @@ export function DamageLocationPicker({
           {t.damageReport.locationPickMapBtn}
         </Button>
       </div>
+
+      {gpsStatus === 'detected' && (
+        <p className="text-xs font-medium text-teal-900 bg-teal-50 border border-teal-200 rounded-xl p-3">
+          {isOr
+            ? 'GPS ଲୋକେସନ୍ ଚିହ୍ନଟ ହୋଇଛି। ଦୟାକରି ତଳେ ସ୍ଥାନର ନାମ ନିଶ୍ଚିତ କିମ୍ବା ସଂଶୋଧନ କରନ୍ତୁ।'
+            : 'GPS location detected. Please confirm or edit the place name below.'}
+        </p>
+      )}
+
+      {gpsStatus === 'approx' && (
+        <p className="text-xs font-medium text-amber-900 bg-amber-50 border border-amber-200 rounded-xl p-3">
+          {isOr
+            ? 'ଆନୁମାନିକ ନେଟୱାର୍କ ଲୋକେସନ୍ ମିଳିଛି (ସଠିକ୍ GPS ନୁହେଁ)। ଦୟାକରି ତଳେ ଆପଣଙ୍କ ଗ୍ରାମ/ବ୍ଲକ୍/ଜିଲ୍ଲା ଯାଞ୍ଚ କରନ୍ତୁ।'
+            : 'Approximate network location detected (not precise GPS). Please verify or enter your exact Village, GP, Block, District below.'}
+        </p>
+      )}
 
       {gpsStatus === 'denied' && (
         <p className="text-xs font-medium text-amber-800 bg-amber-50 border border-amber-200 rounded-xl p-3">
@@ -146,11 +168,6 @@ export function DamageLocationPicker({
         <Card className="bg-teal-50/70 border-teal-200 space-y-1" padding="sm">
           <p className="text-xs font-bold text-teal-800">{t.damageReport.locationPreviewLabel}</p>
           <p className="text-sm font-semibold text-navy-900">{value.locality}</p>
-          {typeof value.latitude === 'number' && typeof value.longitude === 'number' && (
-            <p className="text-xs font-mono text-slate-600">
-              {value.latitude.toFixed(4)}, {value.longitude.toFixed(4)}
-            </p>
-          )}
         </Card>
       )}
     </div>

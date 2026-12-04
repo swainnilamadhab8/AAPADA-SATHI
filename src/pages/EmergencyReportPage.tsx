@@ -170,7 +170,7 @@ export function EmergencyReportPage() {
       category,
       location: {
         ...location,
-        locality: location.locality.trim() || 'GPS Coordinates',
+        locality: location.locality.trim() || 'Odisha (Detected Location)',
       },
       description: description.trim(),
       contactPhone: contactPhone.trim() || undefined,

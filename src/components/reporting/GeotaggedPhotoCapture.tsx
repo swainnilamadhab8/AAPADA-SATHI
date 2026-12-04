@@ -378,9 +378,8 @@ export function GeotaggedPhotoCapture({
                   <p className="flex items-center gap-1.5 font-semibold">
                     <MapPin className="h-3.5 w-3.5 text-teal-700 shrink-0" aria-hidden="true" />
                     <span>
-                      {copy.coordsLabel}: {photoMeta.latitude?.toFixed(5)},{' '}
-                      {photoMeta.longitude?.toFixed(5)} (
-                      {photoMeta.gpsSource === 'exif' ? copy.sourceExif : copy.sourceDevice})
+                      {copy.coordsLabel}:{' '}
+                      {photoMeta.gpsSource === 'exif' ? copy.sourceExif : copy.sourceDevice}
                     </span>
                   </p>
                   {photoMeta.gpsAccuracyMeters !== null && (

@@ -611,15 +611,8 @@ export function PersonalLossReportPage({ domain }: PersonalLossReportPageProps) 
                   </p>
                 )}
                 <p className="text-xs text-slate-800 font-semibold">
-                  {[village, gramPanchayat, block, district].filter(Boolean).join(', ')}
+                  {[village, gramPanchayat, block, district, 'Odisha'].filter(Boolean).join(', ')}
                 </p>
-                {typeof (photoMeta?.latitude ?? location.latitude) === 'number' &&
-                  typeof (photoMeta?.longitude ?? location.longitude) === 'number' && (
-                    <p className="text-[11px] font-mono text-slate-500">
-                      GPS: {(photoMeta?.latitude ?? location.latitude)?.toFixed(5)},{' '}
-                      {(photoMeta?.longitude ?? location.longitude)?.toFixed(5)}
-                    </p>
-                  )}
               </div>
               <button
                 type="button"

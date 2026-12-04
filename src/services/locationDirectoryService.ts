@@ -68,3 +68,68 @@ export async function fetchOdishaLocationDirectory(): Promise<LocationDirectoryR
     return { available: false, isPrototypeData: true, districts: [] };
   }
 }
+
+export interface ReverseGeocodeResult {
+  ok: boolean;
+  placeName: string;
+  village?: string;
+  gp?: string;
+  block?: string;
+  district?: string;
+  state?: string;
+}
+
+function formatNominatimAddress(addr: Record<string, string | undefined>): string {
+  const parts = [
+    addr.village || addr.hamlet || addr.suburb || addr.neighbourhood || addr.locality,
+    addr.town || addr.city_district || addr.municipality,
+    addr.county || addr.subdistrict,
+    addr.state_district || addr.city,
+    addr.state || 'Odisha',
+  ]
+    .map((p) => String(p || '').trim())
+    .filter(Boolean);
+  return [...new Set(parts)].join(', ') || 'Odisha';
+}
+
+export async function reverseGeocodeCoordinates(
+  latitude: number,
+  longitude: number
+): Promise<ReverseGeocodeResult> {
+  const baseUrl = getApiBaseUrl();
+  if (baseUrl) {
+    try {
+      const res = await fetch(
+        `${baseUrl}/api/citizen/reverse-geocode?lat=${encodeURIComponent(latitude)}&lon=${encodeURIComponent(longitude)}`,
+        { headers: { Accept: 'application/json' } }
+      );
+      if (res.ok) {
+        const data = (await res.json()) as ReverseGeocodeResult;
+        if (data?.placeName) return data;
+      }
+    } catch {
+      // Fall back to direct Nominatim below
+    }
+  }
+
+  try {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 7000);
+    const res = await fetch(
+      `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${encodeURIComponent(latitude)}&lon=${encodeURIComponent(longitude)}&zoom=16&addressdetails=1`,
+      { headers: { Accept: 'application/json' }, signal: controller.signal }
+    );
+    window.clearTimeout(timer);
+    if (res.ok) {
+      const data = (await res.json()) as { address?: Record<string, string | undefined>; display_name?: string };
+      const placeName = data.address
+        ? formatNominatimAddress(data.address)
+        : data.display_name || 'Odisha';
+      return { ok: true, placeName, state: data.address?.state || 'Odisha' };
+    }
+  } catch {
+    // Offline or Nominatim unavailable
+  }
+
+  return { ok: false, placeName: 'Odisha (Detected Area)', state: 'Odisha' };
+}

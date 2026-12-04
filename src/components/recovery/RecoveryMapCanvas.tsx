@@ -47,6 +47,7 @@ export interface RecoveryMapCanvasProps {
   onSelectDestination: (nodeId: string) => void;
   onRecenter: () => void;
   onOpenReportDetails: (report: RecoveryReport) => void;
+  hideCoordinates?: boolean;
 }
 
 const TILE_SIZE = 256;
@@ -85,6 +86,7 @@ export function RecoveryMapCanvas({
   onSelectDestination,
   onRecenter,
   onOpenReportDetails,
+  hideCoordinates = false,
 }: RecoveryMapCanvasProps) {
   const { language, t } = useLanguage();
   const isOr = language === 'or';
@@ -683,9 +685,11 @@ export function RecoveryMapCanvas({
               <h3 className="text-base font-bold text-navy-900 mt-1">
                 {isOr ? selectedNode.nameOr : selectedNode.name}
               </h3>
-              <p className="text-xs text-slate-500">
-                {selectedNode.latitude.toFixed(4)}, {selectedNode.longitude.toFixed(4)}
-              </p>
+              {!hideCoordinates && (
+                <p className="text-xs text-slate-500">
+                  {selectedNode.latitude.toFixed(4)}, {selectedNode.longitude.toFixed(4)}
+                </p>
+              )}
             </div>
             <button
               type="button"

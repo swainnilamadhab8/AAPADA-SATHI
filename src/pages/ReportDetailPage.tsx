@@ -311,12 +311,6 @@ export function ReportDetailPage() {
                     <MapPin className="h-4 w-4 text-royal-600 shrink-0 mt-0.5" aria-hidden="true" />
                     <span>{report.locationLabel}</span>
                   </p>
-                  {typeof report.latitude === 'number' && typeof report.longitude === 'number' && (
-                    <p className="text-xs font-mono text-slate-500 pl-6">
-                      {report.latitude.toFixed(4)}, {report.longitude.toFixed(4)}
-                      {report.locationAccuracy ? ` (${report.locationAccuracy})` : ''}
-                    </p>
-                  )}
                 </Card>
               )}
 
