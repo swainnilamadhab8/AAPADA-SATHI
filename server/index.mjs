@@ -15,7 +15,6 @@ import {
   transcribeAndNormalizeVoice,
   verifyPhotoWithAi,
 } from './aiEngine.mjs';
-import { transcribeWithDedicatedAsr } from './odiaAsrService.mjs';
 import { PROTOTYPE_ODISHA_LOCATIONS } from './locationsData.mjs';
 import { parseMultipart } from './multipart.mjs';
 import {
@@ -4268,7 +4267,7 @@ const server = http.createServer(async (req, res) => {
         });
       }
 
-      const result = await transcribeWithDedicatedAsr({
+      const result = await transcribeAndNormalizeVoice({
         audioBase64: audioBase64 || undefined,
         mimeType,
         rawText: rawText || undefined,
